@@ -74,6 +74,13 @@ authRouter.post("/login", async (req, res) => {
   }
 });
 
+function publicSiteUrl(path: string): URL {
+  const defaultOrigin = process.env.NODE_ENV === "production"
+    ? "https://comfortabel.org"
+    : `http://localhost:${process.env.PORT || 3000}`;
+  return new URL(path, process.env.PUBLIC_SITE_URL || defaultOrigin);
+}
+
 // POST /api/auth/register
 authRouter.post("/register", async (req, res) => {
   try {
@@ -157,8 +164,7 @@ authRouter.post("/register", async (req, res) => {
     }
 
     // Send welcome email to new user
-    const origin = req.headers.origin || `${req.protocol}://${req.headers.host}`;
-    const loginUrl = `${origin}/inloggen`;
+    const loginUrl = publicSiteUrl("/login").href;
     sendWelcomeEmail({ to: email.toLowerCase().trim(), name: name.trim(), loginUrl }).catch((err) =>
       console.error(`[Auth] Welcome email failed for ${email}:`, err)
     );
@@ -223,9 +229,9 @@ authRouter.post("/forgot-password", async (req, res) => {
 
     await db.insert(passwordResetTokens).values({ userId: user.id, token, expiresAt });
 
-    // Build reset URL from request origin
-    const origin = req.headers.origin || `${req.protocol}://${req.headers.host}`;
-    const resetUrl = `${origin}/wachtwoord-reset?token=${token}`;
+    const resetLink = publicSiteUrl("/wachtwoord-reset");
+    resetLink.searchParams.set("token", token);
+    const resetUrl = resetLink.href;
 
     // Send reset email via Resend
     const emailResult = await sendPasswordResetEmail({
@@ -235,18 +241,12 @@ authRouter.post("/forgot-password", async (req, res) => {
     });
 
     if (!emailResult.success) {
-      console.error(`[Auth] Failed to send reset email to ${user.email}:`, emailResult.error);
-      // Still log the URL as fallback
-      console.log(`[Auth] Password reset URL for ${user.email}: ${resetUrl}`);
-    } else {
-      console.log(`[Auth] Password reset email sent to ${user.email}`);
+      console.error("[Auth] Password reset email could not be sent");
     }
 
     return res.json({
       success: true,
-      message: "Als dit e-mailadres bekend is, ontvangt u een e-mail met een resetlink.",
-      // In development, expose the token for testing
-      ...(process.env.NODE_ENV === "development" ? { resetUrl } : {}),
+      message: "Als dit e-mailadres bekend is, ontvangt u een resetlink.",
     });
   } catch (err) {
     console.error("[Auth] Forgot password error:", err);

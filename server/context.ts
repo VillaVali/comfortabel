@@ -4,9 +4,13 @@ import { getDb } from "./db";
 import { users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "mijncomfortabel-secret-key-2025"
-);
+export function getSessionSigningKey(): Uint8Array {
+  const secret = process.env.JWT_SECRET;
+  if (!secret?.trim() || secret === "mijncomfortabel-secret-key-2025") {
+    throw new Error("Configure an independent JWT_SECRET before enabling sessions");
+  }
+  return new TextEncoder().encode(secret);
+}
 
 export const COOKIE_NAME = "mc_session";
 
@@ -29,9 +33,10 @@ export type TrpcContext = {
 
 export async function verifySessionToken(token: string): Promise<{ userId: number } | null> {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
-    if (!payload.sub) return null;
-    return { userId: Number(payload.sub) };
+    const { payload } = await jwtVerify(token, getSessionSigningKey(), { algorithms: ["HS256"] });
+    const userId = Number(payload.sub);
+    if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+    return { userId };
   } catch {
     return null;
   }
@@ -87,5 +92,5 @@ export async function createSessionToken(userId: number): Promise<string> {
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(JWT_SECRET);
+    .sign(getSessionSigningKey());
 }

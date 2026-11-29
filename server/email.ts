@@ -1,10 +1,5 @@
 import { Resend } from "resend";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
-
-// Sender address — uses env var RESEND_FROM if set, otherwise falls back to Resend's test sender
-const FROM = process.env.RESEND_FROM || "MijnComfortabel <onboarding@resend.dev>";
-
 // ── Generic send helper ────────────────────────────────────────────────────────
 export async function sendEmail({
   to,
@@ -18,21 +13,27 @@ export async function sendEmail({
   text?: string;
 }): Promise<{ success: boolean; error?: string }> {
   try {
+    const from = process.env.RESEND_FROM?.trim();
+    if (process.env.NODE_ENV === "production" && !from) {
+      console.error("[email] RESEND_FROM is missing");
+      return { success: false, error: "Sender is not configured" };
+    }
+    const resend = new Resend(process.env.RESEND_API_KEY);
     const { error } = await resend.emails.send({
-      from: FROM,
+      from: from || "MijnComfortabel <onboarding@resend.dev>",
       to,
       subject,
       html,
       text,
     });
     if (error) {
-      console.error("[email] Resend error:", error);
+      console.error("[email] Resend rejected the request");
       return { success: false, error: error.message };
     }
     return { success: true };
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    console.error("[email] Unexpected error:", msg);
+    console.error("[email] Unable to send email");
     return { success: false, error: msg };
   }
 }

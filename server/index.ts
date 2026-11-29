@@ -4,7 +4,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import * as trpcExpress from "@trpc/server/adapters/express";
 import { appRouter } from "./routers";
-import { createContext } from "./context";
+import { createContext, getSessionSigningKey } from "./context";
 import cookieParser from "cookie-parser";
 import { authRouter } from "./auth";
 import { pdfRouter } from "./pdf";
@@ -15,6 +15,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function startServer() {
+  getSessionSigningKey();
   const app = express();
   const server = createServer(app);
   const isDev = process.env.NODE_ENV === "development";
@@ -78,4 +79,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+startServer().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
