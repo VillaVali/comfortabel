@@ -1,7 +1,9 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import type { MySql2Database } from "drizzle-orm/mysql2";
-import { activatePaidDigitalCheckout, checkoutUrl, isPaidDigitalInvoice, verifyMoneybirdSignature } from "./moneybird";
+import {
+  activatePaidDigitalCheckout, checkoutUrl, isPaidDigitalInvoice, moneybirdCheckoutEnabled, verifyMoneybirdSignature,
+} from "./moneybird";
 
 const order = { contactId: "111", workflowId: "222", productId: "333" };
 const invoice = {
@@ -20,8 +22,32 @@ const invoice = {
 describe("Moneybird checkout", () => {
   it("accepts a hosted HTTPS checkout and rejects an external redirect", () => {
     expect(checkoutUrl("https://checkout.moneybird.com/o/test")).toBe("https://checkout.moneybird.com/o/test");
+    expect(checkoutUrl("https://mnbrd.com/o/test")).toBe("https://mnbrd.com/o/test");
     expect(() => checkoutUrl("https://checkout.moneybird.com.example.org/o/test")).toThrow();
     expect(() => checkoutUrl("http://checkout.moneybird.com/o/test")).toThrow();
+    expect(() => checkoutUrl("https://mnbrd.com/s/test")).toThrow();
+  });
+
+  it("keeps checkout off for all users except the configured test account", () => {
+    const env = {
+      MONEYBIRD_CHECKOUT_ENABLED: "false",
+      MONEYBIRD_CHECKOUT_TEST_EMAIL: "pilot@example.test",
+      MONEYBIRD_API_TOKEN: "synthetic-test-token",
+      MONEYBIRD_ADMINISTRATION_ID: "1",
+      MONEYBIRD_DIGITAL_PRODUCT_ID: "2",
+      MONEYBIRD_DIGITAL_WORKFLOW_ID: "3",
+      MONEYBIRD_DIGITAL_TEMPLATE_ID: "4",
+      MONEYBIRD_WEBHOOK_SECRET: "synthetic-test-secret",
+    };
+    for (const [key, value] of Object.entries(env)) vi.stubEnv(key, value);
+    try {
+      expect(moneybirdCheckoutEnabled("customer@example.test")).toBe(false);
+      expect(moneybirdCheckoutEnabled("Pilot@Example.Test")).toBe(true);
+      vi.stubEnv("MONEYBIRD_WEBHOOK_SECRET", "");
+      expect(moneybirdCheckoutEnabled("pilot@example.test")).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("only accepts a fully paid invoice for the linked contact, workflow and subscription product", () => {

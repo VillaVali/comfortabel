@@ -895,13 +895,13 @@ const documentsRouter = t.router({
 // ─── Subscriptions router ────────────────────────────────────────────────────
 
 const subscriptionsRouter = t.router({
-  digitalCheckoutAvailable: protectedProcedure.query(() => moneybirdCheckoutEnabled()),
+  digitalCheckoutAvailable: protectedProcedure.query(({ ctx }) => moneybirdCheckoutEnabled(ctx.user.email)),
 
   startDigitalCheckout: protectedProcedure
     .input(z.object({ propertyId: z.number().int().positive() }))
     .mutation(async ({ input, ctx }) => {
       const config = moneybirdConfig();
-      if (!moneybirdCheckoutEnabled() || !config) {
+      if (!moneybirdCheckoutEnabled(ctx.user.email) || !config) {
         throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Online afsluiten is nog niet beschikbaar." });
       }
       const db = await getDb();

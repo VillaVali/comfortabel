@@ -31,8 +31,11 @@ export function moneybirdConfig() {
   return result.success ? result.data : null;
 }
 
-export function moneybirdCheckoutEnabled() {
-  return process.env.MONEYBIRD_CHECKOUT_ENABLED === "true" && moneybirdConfig() !== null;
+export function moneybirdCheckoutEnabled(email: string) {
+  const testEmail = process.env.MONEYBIRD_CHECKOUT_TEST_EMAIL?.trim().toLowerCase();
+  const allowed = process.env.MONEYBIRD_CHECKOUT_ENABLED === "true" ||
+    (!!testEmail && email.trim().toLowerCase() === testEmail);
+  return allowed && moneybirdConfig() !== null;
 }
 
 async function moneybirdRequest(config: Config, path: string, options: RequestInit = {}) {
@@ -50,7 +53,8 @@ async function moneybirdRequest(config: Config, path: string, options: RequestIn
 
 export function checkoutUrl(value: unknown): string {
   const url = new URL(z.string().parse(value));
-  if (url.origin !== "https://checkout.moneybird.com" || url.username || url.password) {
+  if (!["https://checkout.moneybird.com", "https://mnbrd.com"].includes(url.origin) ||
+      !/^\/o\/[A-Za-z0-9_-]+$/.test(url.pathname) || url.username || url.password) {
     throw new Error("Unexpected Moneybird checkout origin");
   }
   return url.href;
