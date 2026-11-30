@@ -9,6 +9,21 @@ import {
   float,
 } from "drizzle-orm/mysql-core";
 
+export const digitalCheckouts = mysqlTable("digitalCheckouts", {
+  propertyId: int("propertyId").primaryKey(),
+  userId: int("userId").notNull(),
+  reference: varchar("reference", { length: 48 }).notNull().unique(),
+  administrationId: varchar("administrationId", { length: 32 }).notNull(),
+  productId: varchar("productId", { length: 32 }).notNull(),
+  workflowId: varchar("workflowId", { length: 32 }).notNull(),
+  templateId: varchar("templateId", { length: 32 }).notNull(),
+  contactId: varchar("contactId", { length: 32 }).unique(),
+  checkoutUrl: text("checkoutUrl"),
+  checkoutStartedAt: timestamp("checkoutStartedAt"),
+  subscriptionId: varchar("subscriptionId", { length: 32 }).unique(),
+  activatedAt: timestamp("activatedAt"),
+});
+
 // ─── Users (auth) ─────────────────────────────────────────────────────────────
 
 export const users = mysqlTable("users", {

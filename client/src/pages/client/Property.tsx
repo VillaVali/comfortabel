@@ -76,6 +76,11 @@ export default function ClientProperty() {
   const [crField, setCrField] = useState<{ field: string; label: string; current: string; category: "A" | "B" } | null>(null);
 
   const { data: property } = trpc.properties.get.useQuery({ id: propertyId });
+  const { data: digitalCheckoutAvailable } = trpc.subscriptions.digitalCheckoutAvailable.useQuery();
+  const checkout = trpc.subscriptions.startDigitalCheckout.useMutation({
+    onSuccess: ({ url }) => window.location.assign(url),
+  });
+  const utils = trpc.useUtils();
   const { data: completeness } = trpc.passport.completeness.useQuery({ propertyId }, { enabled: !!propertyId });
   const { data: myRequests = [] } = trpc.changeRequests.listMine.useQuery({ propertyId });
   const { data: inspections = [] } = trpc.inspections.listByProperty.useQuery({ propertyId });
@@ -153,6 +158,36 @@ export default function ClientProperty() {
       )}
 
       {/* Subscription badge */}
+      {digitalCheckoutAvailable && tier === "free" && (
+        <section className="mb-4 rounded-xl border border-slate-200 bg-white p-4">
+          <h2 className="font-semibold text-slate-800">Digitaal Premium</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            € 9,95 per maand inclusief btw. Je sluit het abonnement af bij Moneybird.
+            Na betaling kun je hier de status controleren.
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="rounded-lg bg-[#1E3A5F] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              disabled={checkout.isPending}
+              onClick={() => checkout.mutate({ propertyId })}
+            >
+              {checkout.isPending ? "Betaalpagina openen…" : "Afsluiten of betaling hervatten"}
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700"
+              onClick={() => void Promise.all([
+                utils.properties.get.invalidate({ id: propertyId }),
+                utils.properties.myProperties.invalidate(),
+              ])}
+            >
+              Betaalstatus controleren
+            </button>
+          </div>
+          {checkout.error && <p role="alert" className="mt-2 text-sm text-red-700">{checkout.error.message}</p>}
+        </section>
+      )}
       <div className="flex items-center justify-between mb-4">
         <span
           className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full"

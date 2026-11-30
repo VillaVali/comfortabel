@@ -10,6 +10,8 @@ import { authRouter } from "./auth";
 import { pdfRouter } from "./pdf";
 import { uploadRouter } from "./upload";
 import { chatRouter } from "./chat";
+import { getDb } from "./db";
+import { activatePaidDigitalCheckout, moneybirdConfig, paidInvoiceEvent, verifyMoneybirdSignature } from "./lib/moneybird";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -19,6 +21,35 @@ async function startServer() {
   const app = express();
   const server = createServer(app);
   const isDev = process.env.NODE_ENV === "development";
+
+  const moneybirdWebhook = "/api/webhooks/moneybird";
+  app.get(moneybirdWebhook, (_req, res) => res.sendStatus(200));
+  app.post(moneybirdWebhook, express.raw({ type: "application/json", limit: "1mb" }), async (req, res) => {
+    const config = moneybirdConfig();
+    if (!config) return res.sendStatus(503);
+    const signature = req.get("Moneybird-Signature");
+    if (!signature || !Buffer.isBuffer(req.body) ||
+        !verifyMoneybirdSignature(req.body, signature, config.webhookSecret)) {
+      return res.sendStatus(401);
+    }
+    let payload: unknown;
+    try {
+      payload = JSON.parse(req.body.toString("utf8"));
+    } catch {
+      return res.sendStatus(400);
+    }
+    const event = paidInvoiceEvent.safeParse(payload);
+    if (!event.success) return res.sendStatus(200);
+    try {
+      const db = await getDb();
+      if (!db) return res.sendStatus(503);
+      await activatePaidDigitalCheckout(db, config, event.data.entity_id);
+      return res.sendStatus(200);
+    } catch {
+      console.error("[Moneybird] Unable to reconcile paid invoice");
+      return res.sendStatus(503);
+    }
+  });
 
   app.use(express.json());
   app.use(cookieParser());

@@ -36,6 +36,7 @@ import {
 import { canUserAccessProperty, getMembership, assertPropertyAccess } from "./lib/membership";
 import { writeAudit, clientIp } from "./lib/audit";
 import { syncNewProperty, syncPropertyDataPoints } from "./lib/datapoints";
+import { moneybirdCheckoutEnabled, moneybirdConfig, startDigitalCheckout } from "./lib/moneybird";
 
 const t = initTRPC.context<TrpcContext>().create({ transformer: superjson });
 
@@ -894,6 +895,26 @@ const documentsRouter = t.router({
 // ─── Subscriptions router ────────────────────────────────────────────────────
 
 const subscriptionsRouter = t.router({
+  digitalCheckoutAvailable: protectedProcedure.query(() => moneybirdCheckoutEnabled()),
+
+  startDigitalCheckout: protectedProcedure
+    .input(z.object({ propertyId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const config = moneybirdConfig();
+      if (!moneybirdCheckoutEnabled() || !config) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Online afsluiten is nog niet beschikbaar." });
+      }
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      try {
+        return await startDigitalCheckout(db, config, input.propertyId, ctx.user);
+      } catch (error) {
+        if (error instanceof TRPCError) throw error;
+        console.error("[Moneybird] Unable to start digital checkout");
+        throw new TRPCError({ code: "BAD_GATEWAY", message: "Betalen lukt nu niet. Probeer het later opnieuw." });
+      }
+    }),
+
   // Get feature flags for a given tier
   getFeatures: publicProcedure
     .input(z.object({ tier: z.enum(["free", "digital", "basis", "plus", "premium"]) }))
