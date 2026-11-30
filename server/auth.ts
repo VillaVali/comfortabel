@@ -76,7 +76,7 @@ authRouter.post("/login", async (req, res) => {
 
 function publicSiteUrl(path: string): URL {
   const defaultOrigin = process.env.NODE_ENV === "production"
-    ? "https://comfortabel.org"
+    ? "https://mijncomfortabel.nl"
     : `http://localhost:${process.env.PORT || 3000}`;
   return new URL(path, process.env.PUBLIC_SITE_URL || defaultOrigin);
 }
