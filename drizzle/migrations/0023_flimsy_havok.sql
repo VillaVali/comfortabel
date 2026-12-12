@@ -1,0 +1,2 @@
+ALTER TABLE `videoSessions` ADD `finalEvidenceId` int;--> statement-breakpoint
+ALTER TABLE `videoSessions` ADD CONSTRAINT `videoSessions_finalEvidenceId_evidenceRecords_id_fk` FOREIGN KEY (`finalEvidenceId`) REFERENCES `evidenceRecords`(`id`) ON DELETE no action ON UPDATE no action;

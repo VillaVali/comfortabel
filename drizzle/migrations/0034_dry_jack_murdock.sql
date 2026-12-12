@@ -1,0 +1,1 @@
+ALTER TABLE `syntheticImportPlans` MODIFY COLUMN `disposition` enum('ready_for_human_review','review_required','duplicate','rejected') NOT NULL;

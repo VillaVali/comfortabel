@@ -1,0 +1,52 @@
+{
+  "fixture": true,
+  "source": "moneybird_simulated",
+  "administrationId": "DEMO-ADMIN-001",
+  "sourceRecordId": "TEST-OFFER-0001",
+  "sourceVersion": "1",
+  "offerNumber": "TEST-2026-001",
+  "offerState": "accepted",
+  "acceptanceMethod": "simulated_customer_signature",
+  "acceptedAt": "2026-10-15T12:00:00+02:00",
+  "acceptanceEvidence": {
+    "mode": "synthetic",
+    "verifiedWithLiveProvider": false
+  },
+  "workSite": {
+    "street": "Fictievestraat",
+    "houseNumber": "12",
+    "addition": "A",
+    "postalCode": "1234 AB",
+    "city": "Testdorp",
+    "isSynthetic": true,
+    "status": "SIMULATED_VERIFIED_FOR_TEST_ONLY"
+  },
+  "billingAddressMatchesWorkSite": false,
+  "customerIdentity": null,
+  "personalDataEnabled": false,
+  "userAccessEnabled": false,
+  "subscriptionActive": false,
+  "workItems": [
+    {
+      "component": "dak",
+      "scope": "Aanbrengen van nieuwe dakbedekking op een fictieve berging",
+      "scopeEvidence": "TEST-OFFER-0001",
+      "executionStatus": "NOT_CONFIRMED",
+      "completedAt": null
+    },
+    {
+      "component": "elektra",
+      "scope": "Aanbrengen van twee fictieve wandcontactdozen",
+      "scopeEvidence": "TEST-OFFER-0001",
+      "executionStatus": "NOT_CONFIRMED",
+      "completedAt": null
+    }
+  ],
+  "expectedResult": {
+    "conceptStatus": "DRAFT_INACTIVE",
+    "confirmedExecutionCount": 0,
+    "activeUserCount": 0,
+    "invitationCount": 0,
+    "customerFacingChanges": 0
+  }
+}

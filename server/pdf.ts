@@ -11,6 +11,8 @@ import {
   users,
 } from "../drizzle/schema";
 import { eq, desc, asc, and, inArray } from "drizzle-orm";
+import { CURRENT_LEGAL_CONFIGURATION } from "../shared/legalConfig";
+import { assertCapabilityOpen } from "./featureGates";
 
 /** Dual-model owner name: propertyMembers (new) → customers (legacy) → fallback */
 async function resolveOwnerName(
@@ -53,6 +55,7 @@ import { printableHtml } from "./lib/printable";
 // --- LLM helper ---------------------------------------------------------------
 
 async function callLLM(systemPrompt: string, userPrompt: string): Promise<string> {
+  assertCapabilityOpen("ai");
   const baseUrl = (process.env.BUILT_IN_FORGE_API_URL || "").replace(/\/+$/, "");
   const apiKey = process.env.BUILT_IN_FORGE_API_KEY;
   if (!baseUrl || !apiKey) throw new Error("LLM API not configured");
@@ -432,7 +435,7 @@ pdfRouter.get("/woningpaspoort/:propertyId", async (req, res) => {
 
 <div class="footer">
   <span class="footer-brand">MijnComfortabelTM</span>
-  <span>Comfortabel® · Villa Vali Bouwgroep · Vertrouwelijk document</span>
+  <span>Comfortabel · ${CURRENT_LEGAL_CONFIGURATION.legalEntity.legalName} (KvK ${CURRENT_LEGAL_CONFIGURATION.legalEntity.chamberOfCommerceNumber}) · Vertrouwelijk document</span>
   <span>Gegenereerd: ${new Date().toLocaleDateString("nl-NL")}</span>
 </div>
 </body></html>`;
@@ -878,135 +881,21 @@ pdfRouter.get("/onderhoudsrapport/:propertyId", async (req, res) => {
 
 // --- 5. Technisch Inspectierapport -------------------------------------------
 
+// Legacy bookmarks must not bypass the explicit four-credit POST confirmation.
 pdfRouter.get("/inspectierapport/:propertyId", async (req, res) => {
   try {
     const ctx = await checkAuth(req as any, res as any);
     if (!ctx.user) return res.status(401).json({ error: "Unauthorized" });
-
     const propertyId = Number(req.params.propertyId);
+    if (!Number.isSafeInteger(propertyId) || propertyId <= 0) return res.status(400).json({ error: "Ongeldige woning" });
     const db = await getDb();
-    if (!db) return res.status(500).json({ error: "Database unavailable" });
-
-    const [property] = await db.select().from(properties).where(eq(properties.id, propertyId)).limit(1);
-    if (!property) return res.status(404).json({ error: "Property not found" });
-
-    if (!(await canUserAccessProperty(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, propertyId))) {
-      return res.status(403).json({ error: "Forbidden" });
-    }
-
-    // Validation gate (Optie A): reports are locked until Comfortabel validates.
-    if (!canUseValidatedFeatures({ accountRole: ctx.user.role as AccountRole, propertyStatus: property.status })) {
-      return res.status(403).json({ error: "Dit rapport is beschikbaar zodra Comfortabel uw woning heeft gevalideerd (0-meting).", awaitingValidation: true });
-    }
-
-    const inspectionRows = await db.select().from(inspections)
-      .where(eq(inspections.propertyId, propertyId))
-      .orderBy(desc(inspections.inspectionDate));
-    const latestInspection = inspectionRows[0];
-
-    if (!latestInspection) {
-      return res.status(404).json({ error: "Geen inspectie gevonden" });
-    }
-
-    const itemRows = await db.select().from(inspectionItems)
-      .where(eq(inspectionItems.inspectionId, latestInspection.id));
-
-    const byCategory: Record<string, typeof itemRows> = {};
-    for (const item of itemRows) {
-      const cat = item.category || "Overig";
-      if (!byCategory[cat]) byCategory[cat] = [];
-      byCategory[cat].push(item);
-    }
-
-    const scoreColor = (s: number | null | undefined) => {
-      if (!s) return "#94a3b8";
-      if (s >= 8) return "#16a34a";
-      if (s >= 6) return "#ca8a04";
-      if (s >= 4) return "#ea580c";
-      return "#dc2626";
-    };
-
-    const scores = [
-      { label: "Installaties", score: latestInspection.scoreInstallaties },
-      { label: "Bouwkundig", score: latestInspection.scoreBouwkundig },
-      { label: "Veiligheid", score: latestInspection.scoreVeiligheid },
-      { label: "Vocht & Ventilatie", score: latestInspection.scoreVochtVentilatie },
-      { label: "Energie", score: latestInspection.scoreEnergie },
-    ];
-
-    const html = `<!DOCTYPE html><html lang="nl"><head><meta charset="UTF-8">
-<title>Technisch Inspectierapport - ${property.street} ${property.houseNumber}</title>
-<style>${PDF_STYLES}</style></head><body>
-<div class="header">
-  <div class="header-logo">MijnComfortabelTM - Technisch Inspectierapport</div>
-  <h1>${property.street} ${property.houseNumber}</h1>
-  <div class="subtitle">${property.postalCode} ${property.city}</div>
-  <div class="meta">Inspectiedatum: ${new Date(latestInspection.inspectionDate).toLocaleDateString("nl-NL")} - Comfortabel Technisch Beheer</div>
-  <span class="badge">Gegenereerd op ${new Date().toLocaleDateString("nl-NL")}</span>
-</div>
-<div class="content">
-
-  <div class="section">
-    <div class="section-title">Woning Score</div>
-    <div class="score-box">
-      <div class="grade-circle" style="background:${gradeColor(latestInspection.woningGrade)};color:white;border:none">
-        ${latestInspection.woningGrade || "?"}
-      </div>
-      <div class="score-bars">
-        ${scores.map(s => `
-        <div class="bar-row">
-          <span class="bar-label">${s.label}</span>
-          <div class="bar-track">
-            <div class="bar-fill" style="width:${s.score ? s.score * 10 : 0}%;background:${scoreColor(s.score)}"></div>
-          </div>
-          <span class="bar-value" style="color:${scoreColor(s.score)}">${s.score ?? "—"}/10</span>
-        </div>`).join("")}
-      </div>
-      <div style="text-align:center;min-width:80px">
-        <div style="font-size:32px;font-weight:900;color:#1E3A5F">${latestInspection.totalScore ?? "—"}</div>
-        <div style="font-size:11px;color:#64748b">Totaalscore</div>
-      </div>
-    </div>
-  </div>
-
-  ${Object.entries(byCategory).map(([cat, items]) => `
-  <div class="section">
-    <div class="section-title">${cat}</div>
-    ${items.map(item => `
-    <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:10px 0;border-bottom:1px solid #f1f5f9">
-      <div style="flex:1">
-        <div style="font-size:12px;font-weight:600;color:#1e293b">${item.subcategory || item.category}</div>
-        ${item.notes ? `<div style="font-size:11px;color:#64748b;margin-top:3px">${item.notes}</div>` : ""}
-      </div>
-      <div style="display:flex;gap:6px;align-items:center;flex-shrink:0;margin-left:12px">
-        ${item.answer && item.answer !== "onbekend" ? `<span style="font-size:10px;font-weight:700;color:${item.answer === "goed" ? "#16a34a" : item.answer === "urgent" ? "#dc2626" : item.answer === "aandacht" ? "#ea580c" : "#94a3b8"};background:${item.answer === "goed" ? "#f0fdf4" : item.answer === "urgent" ? "#fef2f2" : item.answer === "aandacht" ? "#fff7ed" : "#f8fafc"};padding:2px 8px;border-radius:20px">${item.answer.charAt(0).toUpperCase() + item.answer.slice(1)}</span>` : ""}
-      </div>
-    </div>`).join("")}
-  </div>`).join("")}
-
-  ${latestInspection.summary ? `
-  <div class="section">
-    <div class="section-title">Samenvatting & Aanbevelingen</div>
-    <div style="font-size:12px;color:#475569;line-height:1.6;white-space:pre-wrap">${latestInspection.summary}</div>
-  </div>` : ""}
-
-</div>
-<div class="footer">
-  <span class="footer-brand">MijnComfortabelTM</span>
-  <span>Technisch Inspectierapport - Vertrouwelijk document</span>
-  <span>${new Date().toLocaleDateString("nl-NL")}</span>
-</div>
-</body></html>`;
-
-    const format = req.query.format === "html" ? "html" : "pdf";
-    if (format === "html") {
-      res.setHeader("Content-Type", "text/html; charset=utf-8");
-      return res.send(html);
-    }
-    res.setHeader("Content-Type", "text/html; charset=utf-8");
-    return res.send(printableHtml(html));
-  } catch (err) {
-    console.error("Inspectierapport error:", err);
-    res.status(500).json({ error: "Failed to generate report" });
+    if (!db) return res.status(503).json({ error: "Rapport niet beschikbaar" });
+    if (!(await canUserAccessProperty(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, propertyId))) return res.status(403).json({ error: "Forbidden" });
+    // A GET never charges credits or generates an inspection report. The normal
+    // portal performs validation, source binding and explicit credit confirmation.
+    res.setHeader("Cache-Control", "private, no-store");
+    return res.redirect(303, `/mijn/woning/${propertyId}?tab=downloads`);
+  } catch {
+    return res.status(503).json({ error: "Rapport niet beschikbaar. Open uw WoningPaspoort en probeer opnieuw." });
   }
 });

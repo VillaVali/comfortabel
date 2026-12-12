@@ -4,9 +4,22 @@ import { getDb } from "./db";
 import { users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 
-const JWT_SECRET = new TextEncoder().encode(
-  process.env.JWT_SECRET || "mijncomfortabel-secret-key-2025"
-);
+function sessionSecret(): Uint8Array {
+  // WebDev reserves JWT_SECRET as a platform-managed setting. A project may
+  // therefore provide a separate, stable session secret without weakening the
+  // fail-closed guarantee or introducing a source-code fallback.
+  const configuredProjectSecret = process.env.COMFORTABEL_SESSION_SECRET;
+  const value = configuredProjectSecret || process.env.JWT_SECRET;
+  if (!value || value.trim().length < 32) {
+    throw new Error("COMFORTABEL_SESSION_SECRET of JWT_SECRET ontbreekt of voldoet niet aan de minimale sterkte-eis.");
+  }
+  return new TextEncoder().encode(value);
+}
+
+/** Exported for startup/readiness tests; never returns the secret itself. */
+export function assertSessionConfiguration(): void {
+  void sessionSecret();
+}
 
 export const COOKIE_NAME = "mc_session";
 
@@ -19,6 +32,7 @@ export type SessionUser = {
   createdAt: Date;
   updatedAt: Date;
   lastSignedIn: Date | null;
+  onboardingCompletedAt?: Date | null;
 };
 
 export type TrpcContext = {
@@ -29,12 +43,38 @@ export type TrpcContext = {
 
 export async function verifySessionToken(token: string): Promise<{ userId: number } | null> {
   try {
-    const { payload } = await jwtVerify(token, JWT_SECRET);
-    if (!payload.sub) return null;
-    return { userId: Number(payload.sub) };
+    const { payload } = await jwtVerify(token, sessionSecret(), { algorithms: ["HS256"] });
+    const userId = Number(payload.sub);
+    if (!Number.isSafeInteger(userId) || userId <= 0) return null;
+    return { userId };
   } catch {
     return null;
   }
+}
+
+/** Resolve a valid token to an active account for all Express and tRPC routes. */
+export async function resolveActiveSessionUser(token: string | undefined): Promise<SessionUser | null> {
+  if (!token) return null;
+  const parsed = await verifySessionToken(token);
+  if (!parsed) return null;
+  const db = await getDb();
+  if (!db) return null;
+  const result = await db
+    .select({
+      id: users.id,
+      name: users.name,
+      email: users.email,
+      role: users.role,
+      isActive: users.isActive,
+      createdAt: users.createdAt,
+      updatedAt: users.updatedAt,
+      lastSignedIn: users.lastSignedIn,
+      onboardingCompletedAt: users.onboardingCompletedAt,
+    })
+    .from(users)
+    .where(eq(users.id, parsed.userId))
+    .limit(1);
+  return result[0]?.isActive ? result[0] as SessionUser : null;
 }
 
 export async function createContext({
@@ -47,34 +87,7 @@ export async function createContext({
   let user: SessionUser | null = null;
 
   try {
-    const token = req.cookies?.[COOKIE_NAME];
-    if (token) {
-      const parsed = await verifySessionToken(token);
-      if (parsed) {
-        const db = await getDb();
-        if (db) {
-          const result = await db
-            .select({
-              id: users.id,
-              name: users.name,
-              email: users.email,
-              role: users.role,
-              isActive: users.isActive,
-              onboardingCompletedAt: users.onboardingCompletedAt,
-              isFoundingMember: users.isFoundingMember,
-              createdAt: users.createdAt,
-              updatedAt: users.updatedAt,
-              lastSignedIn: users.lastSignedIn,
-            })
-            .from(users)
-            .where(eq(users.id, parsed.userId))
-            .limit(1);
-          if (result[0] && result[0].isActive) {
-            user = result[0] as SessionUser;
-          }
-        }
-      }
-    }
+    user = await resolveActiveSessionUser(req.cookies?.[COOKIE_NAME]);
   } catch {
     // Invalid or expired token — ignore
   }
@@ -87,5 +100,5 @@ export async function createSessionToken(userId: number): Promise<string> {
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime("7d")
-    .sign(JWT_SECRET);
+    .sign(sessionSecret());
 }

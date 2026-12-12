@@ -1,7 +1,10 @@
-import { useParams } from "wouter";
+import { SUBSCRIPTION_DISPLAY_COLORS as SUBSCRIPTION_COLORS } from "@/lib/brand";
+import { useLocation, useParams } from "wouter";
 import ClientLayout from "../../components/ClientLayout";
 import { trpc } from "../../lib/trpc";
-import WoningScore, { ScoreBar } from "../../components/WoningScore";
+import WoningScore from "../../components/WoningScore";
+import InspectionScoreDetails from "../../components/InspectionScoreDetails";
+import ScoreReportDownload from "../../components/ScoreReportDownload";
 import {
   Home,
   ClipboardCheck,
@@ -19,15 +22,21 @@ import {
   Star,
   Globe,
   Bot,
+  Image as ImageIcon,
+  HandHelping,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Input } from "../../components/ui/input";
+import { Button } from "../../components/ui/button";
+import { toast } from "sonner";
 import DocumentsPanel from "../../components/DocumentsPanel";
 import {
-  PLAN_FEATURES, SUBSCRIPTION_LABELS, SUBSCRIPTION_COLORS,
-  SUBSCRIPTION_PRICES, type SubscriptionTier,
+  PLAN_FEATURES, SUBSCRIPTION_LABELS, SUBSCRIPTION_PRICES, type SubscriptionTier,
 } from "@shared/const";
 import { Lock, ArrowUpRight, PencilLine } from "lucide-react";
 import ChangeRequestDialog from "../../components/ChangeRequestDialog";
+import { getInspectionTabLabel, hasCompletedZeroMeasurement } from "@shared/inspectionRules";
+
 
 // Field category mirrors the server-side FIELD_CATEGORY (single source of truth
 // in server/lib/passport.ts). A = system/official, B = validated → both LOCKED
@@ -51,14 +60,14 @@ function LockedFeature({ tier, feature }: { tier: SubscriptionTier; feature: str
       <div className="w-12 h-12 bg-slate-100 rounded-2xl flex items-center justify-center mx-auto mb-4">
         <Lock className="w-6 h-6 text-slate-400" />
       </div>
-      <h3 className="font-semibold text-slate-700 mb-2">{feature} niet beschikbaar</h3>
+      <h3 className="font-semibold text-brand-heading mb-2">{feature} niet beschikbaar</h3>
       <p className="text-sm text-slate-400 mb-5 max-w-xs mx-auto">
         Upgrade naar <strong style={{ color }}>{SUBSCRIPTION_LABELS[upgradeTier]}</strong> om
         toegang te krijgen tot deze functie.
       </p>
       <a
         href="/abonnementen"
-        className="inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-xl text-white transition-all hover:opacity-90"
+        className="inline-flex items-center gap-2 text-sm font-semibold px-5 py-2.5 rounded-full text-white transition-all hover:opacity-90"
         style={{ backgroundColor: color }}
       >
         Bekijk pakketten
@@ -71,16 +80,81 @@ function LockedFeature({ tier, feature }: { tier: SubscriptionTier; feature: str
 export default function ClientProperty() {
   const params = useParams<{ id: string }>();
   const propertyId = Number(params.id);
-  const [activeTab, setActiveTab] = useState<"paspoort" | "onderhoud" | "planning" | "documenten" | "downloads">("paspoort");
+  const [location] = useLocation();
+  type PropertyTab = "paspoort" | "inspecties" | "onderhoud" | "planning" | "documenten" | "downloads";
+  const requestedTab = new URLSearchParams(location.split("?")[1] || "").get("tab");
+  const validRequestedTab = ["paspoort", "inspecties", "onderhoud", "planning", "documenten", "downloads"].includes(requestedTab || "")
+    ? requestedTab as PropertyTab
+    : null;
+  const [activeTab, setActiveTab] = useState<PropertyTab>(validRequestedTab || "paspoort");
   const [generatingReport, setGeneratingReport] = useState<string | null>(null);
   const [crField, setCrField] = useState<{ field: string; label: string; current: string; category: "A" | "B" } | null>(null);
+  const [residentsDraft, setResidentsDraft] = useState("");
+  const [residentsDirty, setResidentsDirty] = useState(false);
+  const [selectedInspectionId, setSelectedInspectionId] = useState<number | null>(null);
+  const [scoreReportOpen, setScoreReportOpen] = useState(false);
+  const [helpIssueId, setHelpIssueId] = useState<number | null>(null);
+  const [helpContactPreference, setHelpContactPreference] = useState<"email" | "phone" | "none">("email");
+  const [helpNote, setHelpNote] = useState("");
+  const utils = trpc.useUtils();
 
   const { data: property } = trpc.properties.get.useQuery({ id: propertyId });
   const { data: completeness } = trpc.passport.completeness.useQuery({ propertyId }, { enabled: !!propertyId });
   const { data: myRequests = [] } = trpc.changeRequests.listMine.useQuery({ propertyId });
   const { data: inspections = [] } = trpc.inspections.listByProperty.useQuery({ propertyId });
+  const { data: inspectionWorkflowStatus } = trpc.inspectionWorkflow.status.useQuery(undefined, { retry: false });
+  const { data: inspectionDossiers = [] } = trpc.inspectionWorkflow.list.useQuery(
+    { propertyId },
+    { enabled: Number.isSafeInteger(propertyId) && propertyId > 0 && inspectionWorkflowStatus?.available === true && inspectionWorkflowStatus.syntheticOnly === true, retry: false }
+  );
+  const { data: documents = [] } = trpc.documents.list.useQuery({ propertyId });
+  const { data: selectedInspectionItems = [] } = trpc.inspections.getItems.useQuery(
+    { inspectionId: selectedInspectionId ?? 0 },
+    { enabled: selectedInspectionId !== null }
+  );
   const { data: issues = [] } = trpc.maintenance.listIssues.useQuery({ propertyId });
   const { data: planning = [] } = trpc.maintenance.listPlanning.useQuery({ propertyId });
+  const { data: serviceRequests = [] } = trpc.serviceRequests.listMine.useQuery({ propertyId });
+  const requestHelp = trpc.serviceRequests.requestHelp.useMutation({
+    onSuccess: async (result) => {
+      await utils.serviceRequests.listMine.invalidate({ propertyId });
+      setHelpIssueId(null);
+      setHelpNote("");
+      toast.success(result.alreadyRequested ? "Je verzoek staat al open" : "Hulpverzoek ontvangen", {
+        description: "Comfortabel neemt de vervolgstap handmatig met je door.",
+      });
+    },
+    onError: (error) => toast.error("Hulpverzoek niet verstuurd", { description: error.message }),
+  });
+
+  useEffect(() => {
+    if (property && !residentsDirty) setResidentsDraft(property.residents == null ? "" : String(property.residents));
+  }, [property?.id, property?.residents, residentsDirty]);
+
+  useEffect(() => {
+    if (validRequestedTab) setActiveTab(validRequestedTab);
+  }, [validRequestedTab]);
+
+  const updateMine = trpc.properties.updateMine.useMutation({
+    onSuccess: async () => {
+      await Promise.all([
+        utils.properties.get.invalidate({ id: propertyId }),
+        utils.passport.completeness.invalidate({ propertyId }),
+      ]);
+      setResidentsDirty(false);
+      toast.success("Opgeslagen", { description: "Het aantal bewoners is bijgewerkt." });
+    },
+    onError: (error) => toast.error("Opslaan mislukt", { description: error.message }),
+  });
+
+  const saveResidents = () => {
+    const parsed = Number(residentsDraft);
+    if (!Number.isInteger(parsed) || parsed < 0 || parsed > 50) {
+      toast.error("Controleer het aantal bewoners", { description: "Vul een heel getal tussen 0 en 50 in." });
+      return;
+    }
+    updateMine.mutate({ id: propertyId, residents: parsed });
+  };
 
   const downloadReport = () => {
     window.open(`/api/reports/woningpaspoort/${propertyId}`, "_blank");
@@ -96,6 +170,9 @@ export default function ClientProperty() {
   };
 
   const latestInspection = inspections.find((i) => i.status === "afgerond");
+  const selectedInspection = inspections.find((inspection) => inspection.id === selectedInspectionId) ?? null;
+  const zeroMeasurementCompleted = hasCompletedZeroMeasurement(inspections);
+  const inspectionTabLabel = getInspectionTabLabel(inspections);
   const openIssues = issues.filter((i) => i.status !== "afgerond");
   const urgentIssues = openIssues.filter((i) => i.priority === "urgent");
 
@@ -157,7 +234,7 @@ export default function ClientProperty() {
         <span
           className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full"
           style={{
-            backgroundColor: `${SUBSCRIPTION_COLORS[tier]}20`,
+            backgroundColor: `color-mix(in srgb, ${SUBSCRIPTION_COLORS[tier]} 13%, transparent)`,
             color: SUBSCRIPTION_COLORS[tier],
           }}
         >
@@ -176,7 +253,7 @@ export default function ClientProperty() {
         ) : (
           <a
             href={`/mijn/woning/${propertyId}/huismeester`}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-[#1E3A5F]/10 text-[#1E3A5F] hover:bg-[#1E3A5F]/20 transition-colors"
+            className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full bg-brand-blue/10 text-brand-blue hover:bg-brand-blue/20 transition-colors"
           >
             <Bot className="w-3.5 h-3.5" />
             Mati
@@ -195,20 +272,21 @@ export default function ClientProperty() {
       {/* Score card — gated for woningScore */}
       <div className="bg-white rounded-2xl border border-slate-200 p-6 mb-6">
         <div className="flex items-center justify-between mb-4">
-          <h2 className="font-semibold text-slate-800">Woning Score™</h2>
+          <h2 className="font-semibold text-brand-heading">Woning Score™</h2>
           <div className="flex items-center gap-3">
             {latestInspection && (
               <span className="text-xs text-slate-400">
                 Inspectie: {new Date(latestInspection.inspectionDate).toLocaleDateString("nl-NL")}
               </span>
             )}
-            {features.jaarlijksRapport && !awaitingValidation && (
+            {features.comfortabelScore && latestInspection && !awaitingValidation && (
               <button
-                onClick={downloadReport}
-                className="flex items-center gap-1.5 text-xs text-[#1E3A5F] border border-[#1E3A5F]/20 px-3 py-1.5 rounded-lg hover:bg-[#1E3A5F]/5 transition-colors"
+                type="button"
+                onClick={() => setScoreReportOpen(true)}
+                className="flex items-center gap-1.5 text-xs text-brand-blue border border-brand-blue/20 px-3 py-1.5 rounded-full hover:bg-brand-blue/5 transition-colors"
               >
                 <Download className="w-3.5 h-3.5" />
-                Rapport
+                Rapport · 4 credits
               </button>
             )}
           </div>
@@ -234,34 +312,46 @@ export default function ClientProperty() {
               <Lock className="w-7 h-7 text-slate-300" />
             </div>
             <p className="text-sm text-slate-500 mb-3">Woning Score™ is beschikbaar vanaf <strong>Basis</strong></p>
-            <a href="/abonnementen" className="text-xs text-[#1E3A5F] font-semibold hover:underline flex items-center gap-1">
+            <a href="/abonnementen" className="text-xs text-brand-blue font-semibold hover:underline flex items-center gap-1">
               Upgrade <ArrowUpRight className="w-3 h-3" />
             </a>
           </div>
         )}
-        {features.comfortabelScore && latestInspection && latestInspection.status === "afgerond" && (
-          <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <ScoreBar score={latestInspection.scoreInstallaties} label="Installaties" />
-            <ScoreBar score={latestInspection.scoreBouwkundig} label="Bouwkundig" />
-            <ScoreBar score={latestInspection.scoreVeiligheid} label="Veiligheid" />
-            <ScoreBar score={latestInspection.scoreVochtVentilatie} label="Vocht & Ventilatie" />
-            <ScoreBar score={latestInspection.scoreEnergie} label="Energie" />
-          </div>
+        {features.comfortabelScore && !awaitingValidation && latestInspection?.status === "afgerond" && (
+          <InspectionScoreDetails key={latestInspection.id} inspection={latestInspection} onReport={() => setScoreReportOpen(true)} />
         )}
-        {latestInspection?.summary && (
+        {features.comfortabelScore && !awaitingValidation && latestInspection?.summary && (
           <div className="mt-4 pt-4 border-t border-slate-100">
             <p className="text-xs text-slate-500 mb-1">Samenvatting inspectie</p>
             <p className="text-sm text-slate-700">{latestInspection.summary}</p>
           </div>
         )}
+        {features.comfortabelScore && !awaitingValidation && latestInspection?.status === "afgerond" && (
+          <details className="mt-5 pt-4 border-t border-slate-100 group">
+            <summary className="cursor-pointer list-none text-sm font-semibold text-brand-blue flex items-center gap-2">
+              <ChevronRight className="w-4 h-4 transition-transform group-open:rotate-90" />
+              Hoe is deze score opgebouwd?
+            </summary>
+            <div className="mt-3 rounded-xl bg-slate-50 p-4 text-xs leading-relaxed text-slate-600 space-y-2">
+              <p><strong className="text-slate-700">Bron:</strong> de meest recente afgeronde inspectie van uw woning.</p>
+              <p><strong className="text-slate-700">Opbouw:</strong> vijf deelcijfers — installaties, bouwkundig, veiligheid, vocht &amp; ventilatie en energie.</p>
+              <p><strong className="text-slate-700">Belangrijk:</strong> deze score is een inspectie-uitkomst en geen bouwkundige goedkeuring of garantie. Een ontbrekende melding bewijst niet dat er geen gebrek is.</p>
+              <p><strong className="text-slate-700">Actualisatie:</strong> een nieuwe afgeronde inspectie kan de score en de deelcijfers wijzigen. Nieuwe documenten, woninggegevens of onderhoudsacties veranderen de huidige score niet automatisch.</p>
+            </div>
+          </details>
+        )}
       </div>
+
+      {features.comfortabelScore && !awaitingValidation && latestInspection && (
+        <ScoreReportDownload key={`${propertyId}:${latestInspection.id}`} propertyId={propertyId} inspectionId={latestInspection.id} open={scoreReportOpen} onOpenChange={setScoreReportOpen} />
+      )}
 
       {/* Completeness score widget */}
       {completeness && (
         <div className="bg-white rounded-2xl border border-slate-200 p-5 mb-6">
           <div className="flex items-center justify-between mb-3">
             <div>
-              <h3 className="font-semibold text-slate-800 text-sm">Dossier compleetheid</h3>
+              <h3 className="font-semibold text-brand-heading text-sm">Dossier compleetheid</h3>
               <p className="text-xs text-slate-400 mt-0.5">Hoe completer, hoe slimmer Mati adviseert</p>
             </div>
             <div className="text-right">
@@ -305,6 +395,7 @@ export default function ClientProperty() {
       <div className="flex gap-1 bg-slate-100 rounded-xl p-1 mb-6">
         {[
           { id: "paspoort", label: "Woningpaspoort", icon: Home },
+          { id: "inspecties", label: inspectionTabLabel, icon: ClipboardCheck },
           { id: "onderhoud", label: `Onderhoud ${openIssues.length > 0 ? `(${openIssues.length})` : ""}`, icon: AlertTriangle },
           { id: "planning", label: "Planning", icon: Calendar },
           { id: "documenten", label: "Documenten", icon: FileText },
@@ -315,7 +406,7 @@ export default function ClientProperty() {
             onClick={() => setActiveTab(tab.id as any)}
             className={`flex-1 flex items-center justify-center gap-2 py-2.5 rounded-lg text-sm font-medium transition-all ${
               activeTab === tab.id
-                ? "bg-white text-[#1E3A5F] shadow-sm"
+                ? "bg-white text-brand-blue shadow-sm"
                 : "text-slate-500 hover:text-slate-700"
             }`}
           >
@@ -348,7 +439,7 @@ export default function ClientProperty() {
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
               <Home className="w-4 h-4 text-slate-400" />
-              <h3 className="font-semibold text-slate-800 text-sm">Basisidentiteit</h3>
+              <h3 className="font-semibold text-brand-heading text-sm">Basisidentiteit</h3>
               <span className="ml-auto inline-flex items-center gap-1 text-[11px] text-slate-400">
                 <Lock className="w-3 h-3" /> = gevalideerd, alleen via correctieverzoek
               </span>
@@ -387,7 +478,7 @@ export default function ClientProperty() {
                       {cat && (
                         <button
                           onClick={() => setCrField({ field, label, current: String(value), category: cat })}
-                          className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-[#1E3A5F] hover:underline"
+                          className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-brand-blue hover:underline rounded-full"
                           title="Correctie aanvragen"
                         >
                           <PencilLine className="w-3 h-3" /> Correctie
@@ -397,6 +488,38 @@ export default function ClientProperty() {
                   </div>
                 );
               })}
+              <div className="col-span-2 mt-2 pt-4 border-t border-slate-100">
+                <label htmlFor="client-residents" className="block text-xs text-slate-500 mb-1.5">
+                  Aantal bewoners <span className="text-slate-400">(zelf te beheren)</span>
+                </label>
+                <div className="flex items-center gap-2 max-w-sm">
+                  <Input
+                    id="client-residents"
+                    type="number"
+                    min={0}
+                    max={50}
+                    step={1}
+                    value={residentsDraft}
+                    onChange={(event) => {
+                      setResidentsDraft(event.target.value);
+                      setResidentsDirty(true);
+                    }}
+                    placeholder="Bijvoorbeeld 2"
+                    className="h-10"
+                  />
+                  <Button
+                    type="button"
+                    onClick={saveResidents}
+                    disabled={!residentsDirty || updateMine.isPending}
+                    className="h-10 bg-brand-blue hover:bg-brand-hover text-white whitespace-nowrap rounded-full"
+                  >
+                    {updateMine.isPending ? "Opslaan…" : "Opslaan"}
+                  </Button>
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1.5">
+                  Officiële woninggegevens blijven beschermd en lopen via een correctieverzoek.
+                </p>
+              </div>
               {property.isMonument && (
                 <div className="col-span-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200">
@@ -413,7 +536,7 @@ export default function ClientProperty() {
               <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                 <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
                   <span className="text-slate-400 text-sm">€</span>
-                  <h3 className="font-semibold text-slate-800 text-sm">Waarde & Financieel</h3>
+                  <h3 className="font-semibold text-brand-heading text-sm">Waarde & Financieel</h3>
                 </div>
                 <div className="p-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
                   {([
@@ -436,7 +559,7 @@ export default function ClientProperty() {
                           {cat && (
                             <button
                               onClick={() => setCrField({ field, label, current: String(value), category: cat })}
-                              className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-[#1E3A5F] hover:underline"
+                              className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-brand-blue hover:underline rounded-full"
                               title="Correctie aanvragen"
                             >
                               <PencilLine className="w-3 h-3" /> Correctie
@@ -458,7 +581,7 @@ export default function ClientProperty() {
                 <p className="text-sm font-medium text-slate-700">Waarde & Financieel</p>
                 <p className="text-xs text-slate-400">Beschikbaar vanaf <strong>Digital</strong></p>
               </div>
-              <a href="/abonnementen" className="text-xs text-[#1E3A5F] font-semibold hover:underline flex items-center gap-1">
+              <a href="/abonnementen" className="text-xs text-brand-blue font-semibold hover:underline flex items-center gap-1">
                 Upgrade <ArrowUpRight className="w-3 h-3" />
               </a>
             </div>
@@ -469,7 +592,7 @@ export default function ClientProperty() {
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
                 <FileText className="w-4 h-4 text-slate-400" />
-                <h3 className="font-semibold text-slate-800 text-sm">Juridisch & Omgeving</h3>
+                <h3 className="font-semibold text-brand-heading text-sm">Juridisch & Omgeving</h3>
               </div>
               <div className="p-5 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
                 {([
@@ -491,7 +614,7 @@ export default function ClientProperty() {
                         {cat && (
                           <button
                             onClick={() => setCrField({ field, label, current: String(value), category: cat })}
-                            className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-[#1E3A5F] hover:underline"
+                            className="opacity-0 group-hover:opacity-100 transition-opacity inline-flex items-center gap-1 text-[11px] text-brand-blue hover:underline rounded-full"
                             title="Correctie aanvragen"
                           >
                             <PencilLine className="w-3 h-3" /> Correctie
@@ -505,7 +628,7 @@ export default function ClientProperty() {
                   <div className="col-span-2">
                     <p className="text-xs text-slate-400 mb-0.5">Omgevingsloket</p>
                     <a href={property.bestemmingUrl} target="_blank" rel="noopener noreferrer"
-                      className="text-sm text-[#1E3A5F] font-medium hover:underline flex items-center gap-1">
+                      className="text-sm text-brand-blue font-medium hover:underline flex items-center gap-1">
                       Bekijk bestemmingsplan <ChevronRight className="w-3 h-3" />
                     </a>
                   </div>
@@ -527,7 +650,7 @@ export default function ClientProperty() {
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
                 <ClipboardCheck className="w-4 h-4 text-slate-400" />
-                <h3 className="font-semibold text-slate-800 text-sm">Technische Kenmerken</h3>
+                <h3 className="font-semibold text-brand-heading text-sm">Technische Kenmerken</h3>
               </div>
               <div className="p-5 space-y-4">
                 <div className="grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
@@ -591,7 +714,7 @@ export default function ClientProperty() {
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
                 <span className="text-slate-400 text-sm">🌱</span>
-                <h3 className="font-semibold text-slate-800 text-sm">Verduurzaming</h3>
+                <h3 className="font-semibold text-brand-heading text-sm">Verduurzaming</h3>
               </div>
               <div className="p-5 space-y-3 text-sm">
                 <div className="flex items-center gap-6">
@@ -646,7 +769,7 @@ export default function ClientProperty() {
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
               <ClipboardCheck className="w-4 h-4 text-slate-400" />
-              <h3 className="font-semibold text-slate-800 text-sm">Inspectiehistorie</h3>
+              <h3 className="font-semibold text-brand-heading text-sm">Inspectiehistorie</h3>
             </div>
             {inspections.length === 0 ? (
               <div className="text-center py-10">
@@ -682,6 +805,94 @@ export default function ClientProperty() {
         </div>
       )}
 
+      {activeTab === "inspecties" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-slate-200 p-5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-brand-heading mb-1">{zeroMeasurementCompleted ? "Inspectiehistorie" : "Eerste inspectie"}</p>
+            <h2 className="text-lg font-semibold text-brand-heading">{zeroMeasurementCompleted ? "Uw woning in de tijd" : "Uw 0-meting"}</h2>
+            <p className="text-sm text-slate-500 mt-1">{zeroMeasurementCompleted ? "De 0-meting blijft uw historische ijkpunt. Vervolginspecties worden hiernaast zichtbaar." : "De eenmalige 0-meting vormt het eerste ijkpunt van uw woningdossier."}</p>
+          </div>
+          {inspectionWorkflowStatus?.available && inspectionWorkflowStatus.syntheticOnly && inspectionDossiers.filter(run => run.status === "published" && run.revision > 0).map(run => (
+            <a key={run.id} href={`/mijn/woning/${propertyId}/inspecties/${run.id}`} className="flex min-h-11 items-center justify-between gap-3 rounded-[20px] border border-slate-200 bg-white p-4 text-sm text-brand-blue hover:bg-slate-50">
+              <span><strong>Bekijk synthetisch inspectiedossier</strong><span className="mt-1 block text-xs text-slate-500">{run.sourceLabel} · revisie {run.revision} · geen echte inspectie</span></span>
+              <ChevronRight className="h-5 w-5 shrink-0" />
+            </a>
+          ))}
+          <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
+              <ClipboardCheck className="w-4 h-4 text-slate-400" />
+              <h3 className="font-semibold text-brand-heading text-sm">{zeroMeasurementCompleted ? "Inspecties" : "0-meting"}</h3>
+            </div>
+            {inspections.length === 0 ? (
+              <div className="text-center py-10">
+                <ClipboardCheck className="w-8 h-8 text-slate-200 mx-auto mb-2" />
+                <p className="text-slate-400 text-sm">Nog geen inspecties uitgevoerd</p>
+                <p className="mx-auto mt-4 max-w-sm rounded-xl border border-brand-blue/15 bg-brand-blue/5 px-3 py-2.5 text-xs leading-relaxed text-brand-blue">
+                  De online betaling van €99 volgt pas nadat werkgebied, capaciteit en koppeling aan uw WoningPaspoort zijn gecontroleerd.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-50">
+                {inspections.map((insp) => (
+                  <div key={insp.id} className="px-5 py-3.5 flex items-center gap-3">
+                    <div className={`w-2 h-2 rounded-full flex-shrink-0 ${insp.status === "afgerond" ? "bg-emerald-500" : "bg-amber-400"}`} />
+                    <div className="flex-1">
+                      <p className="text-sm font-medium text-slate-800 capitalize">{insp.type}</p>
+                      <p className="text-xs text-slate-500">{new Date(insp.inspectionDate).toLocaleDateString("nl-NL")}</p>
+                    </div>
+                    {insp.woningGrade && <WoningScore grade={insp.woningGrade as any} size="sm" showLabel={false} />}
+                    <span className={`text-xs px-2 py-0.5 rounded-full ${insp.status === "afgerond" ? "bg-emerald-50 text-emerald-700" : "bg-amber-50 text-amber-700"}`}>{insp.status.replace("_", " ")}</span>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedInspectionId((current) => current === insp.id ? null : insp.id)}
+                      className="text-xs font-medium text-brand-blue hover:underline rounded-full"
+                    >
+                      {selectedInspectionId === insp.id ? "Sluiten" : "Bewijs bekijken"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          {selectedInspection && (
+            <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-slate-400" />
+                <div>
+                  <h3 className="font-semibold text-brand-heading text-sm">Foto’s bij inspectieonderdelen</h3>
+                  <p className="text-xs text-slate-500 mt-0.5">Bewijs dat tijdens deze inspectie aan een specifiek onderdeel is gekoppeld.</p>
+                </div>
+              </div>
+              <div className="divide-y divide-slate-50">
+                {selectedInspectionItems.length === 0 ? (
+                  <p className="px-5 py-6 text-sm text-slate-400">Inspectieonderdelen worden geladen.</p>
+                ) : selectedInspectionItems.some((item) => documents.some((document) => document.inspectionId === selectedInspection.id && document.inspectionItemId === item.id && document.type === "foto")) ? (
+                  selectedInspectionItems.map((item) => {
+                    const itemPhotos = documents.filter((document) => document.inspectionId === selectedInspection.id && document.inspectionItemId === item.id && document.type === "foto");
+                    if (itemPhotos.length === 0) return null;
+                    return (
+                      <div key={item.id} className="px-5 py-4">
+                        <p className="text-xs text-slate-400 mb-1">{item.subcategory || item.category}</p>
+                        <p className="text-sm font-medium text-slate-800 mb-3">{item.question}</p>
+                        <div className="flex flex-wrap gap-2">
+                          {itemPhotos.map((photo) => (
+                            <div key={photo.id} className="flex h-20 w-20 items-center justify-center rounded-lg border border-dashed border-amber-300 bg-amber-50 p-2 text-center text-[10px] leading-tight text-amber-800" title="Bestandsweergave tijdelijk geblokkeerd">
+                              Bewijs tijdelijk afgeschermd
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })
+                ) : (
+                  <p className="px-5 py-6 text-sm text-slate-400">Er zijn nog geen foto’s aan onderdelen van deze inspectie gekoppeld.</p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {activeTab === "onderhoud" && (
         <div className="space-y-3">
           {!features.onderhoudsarchief && (
@@ -692,7 +903,7 @@ export default function ClientProperty() {
               {openIssues.length === 0 ? (
                 <div className="bg-white rounded-2xl border border-slate-200 text-center py-14">
                   <CheckCircle className="w-10 h-10 text-emerald-300 mx-auto mb-3" />
-                  <h3 className="font-semibold text-slate-700 mb-1">Alles in orde</h3>
+                  <h3 className="font-semibold text-brand-heading mb-1">Alles in orde</h3>
                   <p className="text-sm text-slate-400">Geen open onderhoudspunten</p>
                 </div>
               ) : (
@@ -732,6 +943,10 @@ export default function ClientProperty() {
                               ? "bg-orange-100 text-orange-700"
                               : issue.status === "gepland"
                               ? "bg-blue-100 text-blue-700"
+                              : issue.status === "uitgevoerd"
+                              ? "bg-purple-100 text-purple-700"
+                              : issue.status === "afgerond"
+                              ? "bg-emerald-100 text-emerald-700"
                               : "bg-white text-slate-500 border border-slate-200"
                           }`}
                         >
@@ -743,6 +958,46 @@ export default function ClientProperty() {
                           Geschatte kosten: €{issue.estimatedCost.toLocaleString("nl-NL")}
                         </p>
                       )}
+                      {(issue.dueDate || issue.executedAt) && (
+                        <div className="mt-2 space-y-0.5 text-xs text-slate-500">
+                          {issue.dueDate && <p>Gepland voor: {new Date(issue.dueDate).toLocaleDateString("nl-NL")}</p>}
+                          {issue.executedAt && <p>Uitgevoerd op: {new Date(issue.executedAt).toLocaleDateString("nl-NL")}</p>}
+                        </div>
+                      )}
+                      {issue.completionEvidence && (
+                        <p className="mt-2 rounded-lg bg-white/70 px-3 py-2 text-xs text-slate-600">
+                          Geregistreerd afrondbewijs: {issue.completionEvidence}
+                        </p>
+                      )}
+                      {(() => {
+                        const activeRequest = serviceRequests.find((request) => request.maintenanceIssueId === issue.id && ["aangevraagd", "in_behandeling"].includes(request.status));
+                        if (activeRequest) {
+                          return <p className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700"><HandHelping className="h-3.5 w-3.5" /> Hulpverzoek staat open</p>;
+                        }
+                        if (helpIssueId !== issue.id) {
+                          return <button type="button" onClick={() => setHelpIssueId(issue.id)} className="mt-4 inline-flex min-h-[42px] items-center gap-2 rounded-full bg-brand-blue px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-hover active:scale-[0.98]"><HandHelping className="h-4 w-4" /> Laat Comfortabel mij hiermee helpen</button>;
+                        }
+                        return (
+                          <div className="mt-4 rounded-xl border border-brand-blue/15 bg-white/80 p-4">
+                            <p className="text-sm font-semibold text-slate-800">Vraag hulp bij dit onderhoudspunt</p>
+                            <p className="mt-1 text-xs leading-relaxed text-slate-500">Je verzoek wordt aan deze woning en dit onderhoudspunt gekoppeld. Comfortabel neemt daarna handmatig contact met je op. Er wordt niets automatisch ingepland.</p>
+                            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                              <label className="text-xs font-medium text-slate-600">Contactvoorkeur
+                                <select value={helpContactPreference} onChange={(event) => setHelpContactPreference(event.target.value as "email" | "phone" | "none")} className="mt-1 h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm font-normal text-slate-700">
+                                  <option value="email">E-mail</option><option value="phone">Telefoon</option><option value="none">Geen voorkeur</option>
+                                </select>
+                              </label>
+                              <label className="text-xs font-medium text-slate-600">Korte toelichting (optioneel)
+                                <textarea value={helpNote} onChange={(event) => setHelpNote(event.target.value)} maxLength={500} rows={2} className="mt-1 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-700" placeholder="Wat wil je dat we weten?" />
+                              </label>
+                            </div>
+                            <div className="mt-3 flex flex-wrap gap-2">
+                              <button type="button" onClick={() => setHelpIssueId(null)} className="min-h-[40px] rounded-full border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600">Annuleren</button>
+                              <button type="button" disabled={requestHelp.isPending} onClick={() => requestHelp.mutate({ propertyId, maintenanceIssueId: issue.id, contactPreference: helpContactPreference, note: helpNote.trim() || undefined })} className="min-h-[40px] rounded-full bg-brand-blue px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{requestHelp.isPending ? "Versturen…" : "Bevestig hulpverzoek"}</button>
+                            </div>
+                          </div>
+                        );
+                      })()}
                     </div>
                   );
                 })
@@ -750,15 +1005,19 @@ export default function ClientProperty() {
               {issues.filter((i) => i.status === "afgerond").length > 0 && (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="px-5 py-3 border-b border-slate-100">
-                    <h3 className="font-medium text-slate-600 text-sm">
+                    <h3 className="font-medium text-brand-heading text-sm">
                       Afgerond ({issues.filter((i) => i.status === "afgerond").length})
                     </h3>
                   </div>
                   <div className="divide-y divide-slate-50">
                     {issues.filter((i) => i.status === "afgerond").map((issue) => (
-                      <div key={issue.id} className="px-5 py-3 flex items-center gap-3">
-                        <CheckCircle className="w-4 h-4 text-emerald-500 flex-shrink-0" />
-                        <p className="text-sm text-slate-600 line-through">{issue.title}</p>
+                      <div key={issue.id} className="px-5 py-3 flex items-start gap-3">
+                        <CheckCircle className="w-4 h-4 text-emerald-500 flex-shrink-0 mt-0.5" />
+                        <div>
+                          <p className="text-sm text-slate-600 line-through">{issue.title}</p>
+                          {issue.executedAt && <p className="mt-1 text-xs text-slate-400">Uitgevoerd op {new Date(issue.executedAt).toLocaleDateString("nl-NL")}</p>}
+                          {issue.completionEvidence && <p className="mt-1 text-xs text-slate-500">Bewijs: {issue.completionEvidence}</p>}
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -784,13 +1043,13 @@ export default function ClientProperty() {
               ) : (
                 <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
                   <div className="px-5 py-4 border-b border-slate-100">
-                    <h3 className="font-semibold text-slate-800">Onderhoudsplanning</h3>
+                    <h3 className="font-semibold text-brand-heading">Onderhoudsplanning</h3>
                   </div>
                   <div className="divide-y divide-slate-50">
                     {planning.map((p) => (
                       <div key={p.id} className="px-5 py-4 flex items-start gap-4">
                         <div className="w-14 flex-shrink-0 text-center">
-                          <span className="text-lg font-bold text-[#1E3A5F]">{p.plannedYear || "?"}</span>
+                          <span className="text-lg font-bold text-brand-blue">{p.plannedYear || "?"}</span>
                           <p className="text-xs text-slate-400 capitalize">{p.horizon}</p>
                         </div>
                         <div className="flex-1">
@@ -837,7 +1096,7 @@ export default function ClientProperty() {
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
               <Globe className="w-4 h-4 text-emerald-500" />
-              <h3 className="font-semibold text-slate-800 text-sm">Gratis openbare bronnen</h3>
+              <h3 className="font-semibold text-brand-heading text-sm">Gratis openbare bronnen</h3>
               <span className="ml-auto text-xs text-emerald-600 font-medium bg-emerald-50 px-2 py-0.5 rounded-full">Altijd gratis</span>
             </div>
             <div className="divide-y divide-slate-50">
@@ -896,14 +1155,14 @@ export default function ClientProperty() {
                   href={item.url}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="flex items-start gap-4 px-5 py-4 hover:bg-slate-50 transition-colors group"
+                  className="flex items-start gap-4 px-5 py-4 hover:bg-slate-50 transition-colors group rounded-full"
                 >
                   <span className="text-xl flex-shrink-0 mt-0.5">{item.icon}</span>
                   <div className="flex-1 min-w-0">
-                    <p className="font-medium text-slate-800 text-sm group-hover:text-[#1E3A5F] transition-colors">{item.name}</p>
+                    <p className="font-medium text-slate-800 text-sm group-hover:text-brand-blue transition-colors">{item.name}</p>
                     <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">{item.desc}</p>
                   </div>
-                  <ExternalLink className="w-4 h-4 text-slate-300 group-hover:text-[#1E3A5F] flex-shrink-0 mt-1 transition-colors" />
+                  <ExternalLink className="w-4 h-4 text-slate-300 group-hover:text-brand-blue flex-shrink-0 mt-1 transition-colors" />
                 </a>
               ))}
             </div>
@@ -913,7 +1172,7 @@ export default function ClientProperty() {
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100 flex items-center gap-2">
               <Star className="w-4 h-4 text-amber-500" />
-              <h3 className="font-semibold text-slate-800 text-sm">AI-rapporten op basis van uw Woningpaspoort™</h3>
+              <h3 className="font-semibold text-brand-heading text-sm">AI-rapporten op basis van uw Woningpaspoort™</h3>
             </div>
             <div className="divide-y divide-slate-50">
 
@@ -930,13 +1189,13 @@ export default function ClientProperty() {
                 {features.jaarlijksRapport ? (
                   <button
                     onClick={downloadReport}
-                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-[#1E3A5F] px-4 py-2 rounded-lg hover:bg-[#2d5a8e] transition-colors flex-shrink-0"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-brand-blue px-4 py-2 rounded-full hover:bg-brand-heading transition-colors flex-shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Download PDF
                   </button>
                 ) : (
-                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors flex-shrink-0">
+                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-full hover:bg-slate-50 transition-colors flex-shrink-0">
                     <Lock className="w-3.5 h-3.5" />
                     Upgrade
                   </a>
@@ -958,7 +1217,7 @@ export default function ClientProperty() {
                   <button
                     onClick={() => downloadAiReport("verduurzaming")}
                     disabled={generatingReport === "verduurzaming"}
-                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-emerald-600 px-4 py-2 rounded-lg hover:bg-emerald-700 transition-colors flex-shrink-0 disabled:opacity-60"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-emerald-600 px-4 py-2 rounded-full hover:bg-emerald-700 transition-colors flex-shrink-0 disabled:opacity-60"
                   >
                     {generatingReport === "verduurzaming" ? (
                       <><Clock className="w-3.5 h-3.5 animate-spin" />Genereren...</>
@@ -967,7 +1226,7 @@ export default function ClientProperty() {
                     )}
                   </button>
                 ) : (
-                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors flex-shrink-0">
+                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-full hover:bg-slate-50 transition-colors flex-shrink-0">
                     <Lock className="w-3.5 h-3.5" />
                     Upgrade
                   </a>
@@ -989,13 +1248,13 @@ export default function ClientProperty() {
                     href={`/api/reports/onderhoudsrapport/${property.id}`}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-[#1E3A5F] px-4 py-2 rounded-lg hover:bg-[#2d5a8e] transition-colors flex-shrink-0"
+                    className="brand-panel flex items-center gap-1.5 text-xs font-semibold text-white bg-brand-blue px-4 py-2 rounded-full hover:bg-brand-heading transition-colors flex-shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
                     Download PDF
                   </a>
                 ) : (
-                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors flex-shrink-0">
+                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-full hover:bg-slate-50 transition-colors flex-shrink-0">
                     <Lock className="w-3.5 h-3.5" />
                     Upgrade
                   </a>
@@ -1009,21 +1268,16 @@ export default function ClientProperty() {
                   <p className="font-medium text-slate-800 text-sm">Technisch Inspectierapport</p>
                   <p className="text-xs text-slate-500 mt-0.5">Gedetailleerd inspectierapport met Comfortabel Score™, scores per categorie en bevindingen per onderdeel</p>
                   <div className="flex items-center gap-2 mt-1">
-                    <span className="text-xs text-emerald-600 font-medium bg-emerald-50 px-2 py-0.5 rounded-full">Basis+</span>
+                    <span className="text-xs text-emerald-600 font-medium bg-emerald-50 px-2 py-0.5 rounded-full">4 credits per download</span>
                   </div>
                 </div>
-                {features.jaarlijksRapport ? (
-                  <a
-                    href={`/api/reports/inspectierapport/${property.id}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-slate-700 px-4 py-2 rounded-lg hover:bg-slate-800 transition-colors flex-shrink-0"
-                  >
+                {features.comfortabelScore && !awaitingValidation && latestInspection ? (
+                  <button type="button" onClick={() => setScoreReportOpen(true)} className="flex min-h-11 items-center gap-1.5 rounded-full bg-brand-blue px-4 py-2 text-xs font-semibold text-white hover:bg-brand-hover">
                     <Download className="w-3.5 h-3.5" />
-                    Download PDF
-                  </a>
+                    Download · 4 credits
+                  </button>
                 ) : (
-                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors flex-shrink-0">
+                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-full hover:bg-slate-50 transition-colors flex-shrink-0">
                     <Lock className="w-3.5 h-3.5" />
                     Upgrade
                   </a>
@@ -1045,7 +1299,7 @@ export default function ClientProperty() {
                   <button
                     onClick={() => downloadAiReport("subsidies")}
                     disabled={generatingReport === "subsidies"}
-                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-blue-600 px-4 py-2 rounded-lg hover:bg-blue-700 transition-colors flex-shrink-0 disabled:opacity-60"
+                    className="flex items-center gap-1.5 text-xs font-semibold text-white bg-blue-600 px-4 py-2 rounded-full hover:bg-blue-700 transition-colors flex-shrink-0 disabled:opacity-60"
                   >
                     {generatingReport === "subsidies" ? (
                       <><Clock className="w-3.5 h-3.5 animate-spin" />Genereren...</>
@@ -1054,7 +1308,7 @@ export default function ClientProperty() {
                     )}
                   </button>
                 ) : (
-                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-lg hover:bg-slate-50 transition-colors flex-shrink-0">
+                  <a href="/abonnementen" className="flex items-center gap-1.5 text-xs font-semibold text-slate-500 border border-slate-200 px-4 py-2 rounded-full hover:bg-slate-50 transition-colors flex-shrink-0">
                     <Lock className="w-3.5 h-3.5" />
                     Upgrade
                   </a>

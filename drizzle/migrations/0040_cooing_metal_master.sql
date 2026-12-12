@@ -1,0 +1,2 @@
+ALTER TABLE `revocationRequests` ADD `dedupeKey` varchar(450) NOT NULL;--> statement-breakpoint
+ALTER TABLE `revocationRequests` ADD CONSTRAINT `revocationRequests_dedupeKey_unique` UNIQUE(`dedupeKey`);

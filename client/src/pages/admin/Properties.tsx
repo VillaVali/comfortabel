@@ -26,7 +26,7 @@ export default function AdminProperties() {
             placeholder="Zoek woning..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 w-64"
+            className="pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 w-64"
           />
         </div>
         <p className="text-sm text-slate-500">{filtered.length} woningen</p>
@@ -71,7 +71,7 @@ export default function AdminProperties() {
                   </td>
                   <td className="px-5 py-3.5 text-sm text-slate-600 capitalize">{p.propertyType || "—"}</td>
                   <td className="px-5 py-3.5">
-                    <span className="text-xs px-2.5 py-1 bg-[#1E3A5F]/10 text-[#1E3A5F] rounded-full font-medium">
+                    <span className="text-xs px-2.5 py-1 bg-brand-blue/10 text-brand-blue rounded-full font-medium">
                       {p.subscriptionType}
                     </span>
                   </td>
@@ -88,7 +88,7 @@ export default function AdminProperties() {
                   <td className="px-5 py-3.5 text-right">
                     <a
                       href={`/admin/properties/${p.id}`}
-                      className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] hover:underline"
+                      className="inline-flex items-center gap-1 text-xs text-brand-blue hover:underline"
                     >
                       Details
                       <ArrowRight className="w-3 h-3" />

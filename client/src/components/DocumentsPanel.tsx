@@ -12,6 +12,7 @@ import {
   Loader2,
   X,
 } from "lucide-react";
+import { isUploadWithinLimit, MAX_UPLOAD_LABEL } from "@shared/uploadLimits";
 
 const DOC_TYPES = [
   { value: "rapport", label: "Rapport" },
@@ -56,8 +57,8 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 20 * 1024 * 1024) {
-      toast.error("Bestand mag maximaal 20 MB zijn");
+    if (!isUploadWithinLimit(file.size)) {
+      toast.error(`Bestand mag maximaal ${MAX_UPLOAD_LABEL} zijn`);
       return;
     }
     setSelectedFile(file);
@@ -78,8 +79,28 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
       // Clients use /api/upload/client (no admin check); admins use /api/upload
       const uploadUrl = isAdmin ? "/api/upload" : "/api/upload/client";
       const res = await fetch(uploadUrl, { method: "POST", body: form, credentials: "include" });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "Upload mislukt");
+      const contentType = res.headers.get("content-type") || "";
+      const rawBody = await res.text();
+      let data: { error?: string } = {};
+      if (rawBody && contentType.includes("application/json")) {
+        try {
+          data = JSON.parse(rawBody) as { error?: string };
+        } catch {
+          data = {};
+        }
+      }
+      if (!res.ok) {
+        if (res.status === 413) throw new Error(`Bestand te groot. Upload maximaal ${MAX_UPLOAD_LABEL}.`);
+        throw new Error(data.error || "Upload mislukt. Probeer het opnieuw.");
+      }
+      if (!contentType.includes("application/json")) {
+        console.warn("[API] Niet-JSON uploadresponse", {
+          path: new URL(res.url).pathname,
+          status: res.status,
+          contentType,
+        });
+        throw new Error("De uploadservice gaf geen geldige bevestiging terug. Probeer het opnieuw.");
+      }
 
       toast.success("Document geüpload");
       setSelectedFile(null);
@@ -111,13 +132,13 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
           {!showForm ? (
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="w-full flex items-center justify-center gap-2 border-2 border-dashed border-slate-200 rounded-xl py-6 text-sm text-slate-500 hover:border-[#1E3A5F]/40 hover:text-[#1E3A5F] hover:bg-slate-50 transition-all"
+              className="w-full flex items-center justify-center gap-2 border-2 border-dashed border-brand-light rounded-[1.25rem] py-6 text-sm text-brand-heading hover:border-brand-heading hover:text-brand-ink hover:bg-brand-light/40 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading focus-visible:ring-offset-2"
             >
               <Upload className="w-4 h-4" />
-              Klik om een document te uploaden (max 20 MB)
+              Klik om een document te uploaden (max {MAX_UPLOAD_LABEL})
             </button>
           ) : (
-            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+            <div className="bg-brand-cream text-brand-text border border-brand-light rounded-[1.25rem] p-4 space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   {selectedFile && fileIcon(selectedFile.type)}
@@ -128,7 +149,7 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
                     {selectedFile ? formatBytes(selectedFile.size) : ""}
                   </span>
                 </div>
-                <button onClick={handleCancel} className="text-slate-400 hover:text-slate-600">
+                <button onClick={handleCancel} className="text-brand-text hover:bg-brand-light hover:text-brand-ink rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading">
                   <X className="w-4 h-4" />
                 </button>
               </div>
@@ -141,7 +162,7 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
                     value={docTitle}
                     onChange={(e) => setDocTitle(e.target.value)}
                     placeholder="Naam van het document"
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-heading focus:border-brand-heading"
                   />
                 </div>
                 <div>
@@ -149,7 +170,7 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
                   <select
                     value={docType}
                     onChange={(e) => setDocType(e.target.value)}
-                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                    className="w-full px-3 py-1.5 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-heading focus:border-brand-heading"
                   >
                     {DOC_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>{t.label}</option>
@@ -161,14 +182,14 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
               <div className="flex gap-2 justify-end">
                 <button
                   onClick={handleCancel}
-                  className="px-3 py-1.5 text-sm text-slate-600 border border-slate-200 rounded-lg hover:bg-slate-100 transition-colors"
+                  className="px-3 py-1.5 text-sm text-brand-heading border border-brand-heading rounded-full hover:bg-brand-hover hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading focus-visible:ring-offset-2"
                 >
                   Annuleren
                 </button>
                 <button
                   onClick={handleUpload}
                   disabled={uploading}
-                  className="px-3 py-1.5 text-sm bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162d4a] transition-colors disabled:opacity-60 flex items-center gap-1.5"
+                  className="px-3 py-1.5 text-sm bg-brand-deep text-white rounded-full hover:bg-brand-hover transition-colors disabled:opacity-60 flex items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading focus-visible:ring-offset-2"
                 >
                   {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
                   {uploading ? "Uploaden..." : "Uploaden"}
@@ -210,27 +231,13 @@ export default function DocumentsPanel({ propertyId, isAdmin, canUpload }: { pro
                 </div>
               </div>
               <div className="flex items-center gap-1 flex-shrink-0">
-                <a
-                  href={doc.fileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-1.5 text-slate-400 hover:text-[#1E3A5F] hover:bg-slate-100 rounded-lg transition-colors"
-                  title="Openen / downloaden"
-                >
+                <span className="p-1.5 text-slate-300 rounded-lg" title="Bestandsweergave tijdelijk geblokkeerd tijdens de beveiligingscontrole">
                   <Download className="w-4 h-4" />
-                </a>
+                </span>
                 {isAdmin && (
-                  <button
-                    onClick={() => {
-                      if (confirm(`"${doc.title}" verwijderen?`)) {
-                        deleteDoc.mutate({ id: doc.id });
-                      }
-                    }}
-                    className="p-1.5 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors"
-                    title="Verwijderen"
-                  >
+                  <span className="p-1.5 text-slate-300 rounded-lg" title="Verwijdering tijdelijk geblokkeerd totdat objectverwijdering en retentie aantoonbaar zijn gevalideerd">
                     <Trash2 className="w-4 h-4" />
-                  </button>
+                  </span>
                 )}
               </div>
             </div>

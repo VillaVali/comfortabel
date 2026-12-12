@@ -1,91 +1,72 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 
-// ── Unit tests for email helper (no real API calls) ───────────────────────────
+// Mock Resend so this suite never produces a network call.
+vi.mock("resend", () => ({
+  Resend: vi.fn().mockImplementation(() => ({
+    emails: { send: vi.fn().mockResolvedValue({ data: { id: "test-id" }, error: null }) },
+  })),
+}));
 
-// Mock the Resend module so tests never hit the network
-vi.mock("resend", () => {
-  return {
-    Resend: vi.fn().mockImplementation(() => ({
-      emails: {
-        send: vi.fn().mockResolvedValue({ data: { id: "test-id" }, error: null }),
-      },
-    })),
-  };
-});
+import {
+  sendEmail,
+  sendInvitationEmail,
+  sendPasswordResetEmail,
+  sendPortalAccessEmail,
+  sendReportReadyEmail,
+} from "./email";
 
-import { sendEmail, sendPasswordResetEmail, sendInvitationEmail, sendReportReadyEmail } from "./email";
-
-describe("sendEmail", () => {
-  it("returns success: true on successful send", async () => {
-    const result = await sendEmail({
-      to: "test@example.com",
-      subject: "Test",
-      html: "<p>Test</p>",
-    });
-    expect(result.success).toBe(true);
-    expect(result.error).toBeUndefined();
+async function expectSecurityStop(operation: Promise<{ success: boolean; error?: string }>) {
+  await expect(operation).resolves.toMatchObject({
+    success: false,
+    error: expect.stringMatching(/E-mailverzending is tijdelijk (gestopt|niet beschikbaar)/i),
   });
-});
+}
 
-describe("sendPasswordResetEmail", () => {
-  it("returns success: true", async () => {
-    const result = await sendPasswordResetEmail({
-      to: "user@example.com",
+describe("email release stop", () => {
+  it("blocks generic email dispatch while the external-email release gate is closed", async () => {
+    await expectSecurityStop(sendEmail({ to: "test@example.invalid", subject: "Test", html: "<p>Test</p>" }));
+  });
+
+  it("blocks password-reset email before dispatch", async () => {
+    await expectSecurityStop(sendPasswordResetEmail({
+      to: "user@example.invalid",
       name: "Jan",
-      resetUrl: "https://mijncomfort-a8mtknzo.manus.space/wachtwoord-reset?token=abc123",
-    });
-    expect(result.success).toBe(true);
+      resetUrl: "https://example.invalid/wachtwoord-reset?token=synthetic",
+    }));
   });
-});
 
-describe("sendInvitationEmail", () => {
-  it("returns success: true", async () => {
-    const result = await sendInvitationEmail({
-      to: "klant@example.com",
+  it("blocks invitation email before dispatch", async () => {
+    await expectSecurityStop(sendInvitationEmail({
+      to: "klant@example.invalid",
       name: "Maria",
-      inviteUrl: "https://mijncomfort-a8mtknzo.manus.space/registreren",
-      propertyAddress: "Kerkstraat 1, Amsterdam",
+      inviteUrl: "https://example.invalid/registreren",
+      propertyAddress: "Synthetische straat 1, Teststad",
       invitedBy: "Comfortabel",
-    });
-    expect(result.success).toBe(true);
+    }));
   });
-});
 
-describe("sendReportReadyEmail", () => {
-  it("returns success: true", async () => {
-    const result = await sendReportReadyEmail({
-      to: "klant@example.com",
+  it("blocks portal-access email before dispatch", async () => {
+    await expectSecurityStop(sendPortalAccessEmail({
+      to: "dossier@example.invalid",
+      name: "Darryl",
+      loginUrl: "https://example.invalid/inloggen",
+      propertyAddress: "Synthetische straat 2, Teststad",
+    }));
+  });
+
+  it("blocks report-ready email before dispatch", async () => {
+    await expectSecurityStop(sendReportReadyEmail({
+      to: "klant@example.invalid",
       name: "Piet",
       reportType: "Woningpaspoort™",
-      propertyAddress: "Dorpsstraat 5, Utrecht",
-      downloadUrl: "https://mijncomfort-a8mtknzo.manus.space/api/pdf/woningpaspoort/1",
-    });
-    expect(result.success).toBe(true);
-  });
-});
-
-// ── Validate email template content ──────────────────────────────────────────
-
-describe("email template content", () => {
-  it("password reset email contains reset URL in text", async () => {
-    // We test the text fallback content indirectly via the mock
-    // The mock always returns success, so we verify the function doesn't throw
-    await expect(
-      sendPasswordResetEmail({
-        to: "a@b.com",
-        name: "Test",
-        resetUrl: "https://example.com/reset?token=xyz",
-      })
-    ).resolves.toMatchObject({ success: true });
+      propertyAddress: "Synthetische straat 3, Teststad",
+      downloadUrl: "https://example.invalid/api/pdf/woningpaspoort/1",
+    }));
   });
 
-  it("invitation email works without optional fields", async () => {
-    await expect(
-      sendInvitationEmail({
-        to: "a@b.com",
-        name: "Test",
-        inviteUrl: "https://example.com/registreren",
-      })
-    ).resolves.toMatchObject({ success: true });
+  it("has a configured Resend sender address without using it", () => {
+    expect(process.env.RESEND_FROM?.trim()).toBeTruthy();
+    expect(process.env.RESEND_FROM).toMatch(/noreply@comfortabel\.org/);
+    expect(process.env.RESEND_REPLY_TO).toBe("info@comfortabel.org");
   });
 });

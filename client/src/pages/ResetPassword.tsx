@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { KeyRound, CheckCircle, Home, Eye, EyeOff } from "lucide-react";
@@ -61,10 +60,10 @@ export default function ResetPassword() {
 
   if (!token) {
     return (
-      <div className="min-h-screen bg-gradient-to-br from-slate-50 to-stone-100 flex items-center justify-center p-4">
+      <div className="min-h-screen bg-brand-cream flex items-center justify-center p-4">
         <Card className="w-full max-w-md shadow-lg border-0">
           <CardContent className="pt-6">
-            <Alert variant="destructive">
+            <Alert id="reset-link-error" role="alert" variant="destructive">
               <AlertDescription>
                 Ongeldige resetlink. Vraag een nieuwe aan via{" "}
                 <Link href="/wachtwoord-vergeten">
@@ -113,7 +112,7 @@ export default function ResetPassword() {
                   U wordt doorgestuurd naar de inlogpagina...
                 </p>
                 <Link href="/login">
-                  <Button className="bg-amber-500 hover:bg-amber-600 text-white">
+                  <Button className="bg-brand-blue hover:bg-brand-hover text-white rounded-full">
                     Direct inloggen
                   </Button>
                 </Link>
@@ -121,43 +120,53 @@ export default function ResetPassword() {
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert id="reset-password-error" role="alert" variant="destructive">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
 
                 <div className="space-y-2">
-                  <Label htmlFor="password" className="text-stone-700">Nieuw wachtwoord</Label>
+                  <label htmlFor="password" className="text-sm font-medium text-stone-700">Nieuw wachtwoord</label>
                   <div className="relative">
                     <Input
                       id="password"
                       type={showPassword ? "text" : "password"}
+                      autoComplete="new-password"
+                      aria-invalid={Boolean(error)}
+                      aria-describedby={error ? "reset-password-hint reset-password-error" : "reset-password-hint"}
                       placeholder="Minimaal 8 tekens"
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       required
-                      className="border-stone-200 focus:border-amber-400 pr-10"
+                      className="border-stone-200 focus:border-brand-deep pr-10"
                     />
                     <button
                       type="button"
                       onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600"
+                      aria-label={showPassword ? "Wachtwoorden verbergen" : "Wachtwoorden tonen"}
+                      aria-pressed={showPassword}
+                      aria-controls="password confirmPassword"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-stone-400 hover:text-stone-600 rounded-full"
                     >
-                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      {showPassword ? <EyeOff aria-hidden="true" className="w-4 h-4" /> : <Eye aria-hidden="true" className="w-4 h-4" />}
                     </button>
                   </div>
+                  <p id="reset-password-hint" className="text-xs text-stone-500">Gebruik minimaal 8 tekens.</p>
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="confirmPassword" className="text-stone-700">Bevestig wachtwoord</Label>
+                  <label htmlFor="confirmPassword" className="text-sm font-medium text-stone-700">Bevestig wachtwoord</label>
                   <Input
                     id="confirmPassword"
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? "reset-password-error" : undefined}
                     placeholder="Herhaal uw wachtwoord"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     required
-                    className="border-stone-200 focus:border-amber-400"
+                    className="border-stone-200 focus:border-brand-deep"
                   />
                 </div>
 
@@ -184,7 +193,7 @@ export default function ResetPassword() {
 
                 <Button
                   type="submit"
-                  className="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+                  className="w-full bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full"
                   disabled={loading}
                 >
                   {loading ? "Bezig..." : "Wachtwoord opslaan"}

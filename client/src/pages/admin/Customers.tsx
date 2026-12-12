@@ -76,7 +76,7 @@ export default function AdminCustomers() {
             placeholder="Zoek klant..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            className="pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 w-64"
+            className="pl-9 pr-4 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 w-64"
           />
         </div>
         <div className="flex items-center gap-2">
@@ -103,14 +103,14 @@ export default function AdminCustomers() {
               a.click();
               URL.revokeObjectURL(url);
             }}
-            className="flex items-center gap-2 border border-slate-200 text-slate-600 px-3 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 transition-colors"
+            className="flex items-center gap-2 border border-slate-200 text-slate-600 px-3 py-2 rounded-full text-sm font-medium hover:bg-slate-50 transition-colors"
           >
             <Download className="w-4 h-4" />
             CSV
           </button>
           <button
             onClick={() => setShowModal(true)}
-            className="flex items-center gap-2 bg-[#1E3A5F] text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-[#2a4f7a] transition-colors"
+            className="flex items-center gap-2 bg-brand-blue text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-brand-heading transition-colors"
           >
             <Plus className="w-4 h-4" />
             Nieuwe klant
@@ -126,7 +126,7 @@ export default function AdminCustomers() {
             <p className="text-slate-400 font-medium">Geen klanten gevonden</p>
             <button
               onClick={() => setShowModal(true)}
-              className="mt-3 text-sm text-[#1E3A5F] hover:underline"
+              className="mt-3 text-sm text-brand-blue hover:underline rounded-full"
             >
               Eerste klant toevoegen →
             </button>
@@ -148,7 +148,7 @@ export default function AdminCustomers() {
                 <tr key={c.id} className="hover:bg-slate-50 transition-colors">
                   <td className="px-5 py-3.5">
                     <div className="flex items-center gap-3">
-                      <div className="w-8 h-8 rounded-full bg-[#1E3A5F] flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
+                      <div className="brand-panel w-8 h-8 rounded-full bg-brand-blue flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
                         {(c.firstName || c.companyName || "?").charAt(0).toUpperCase()}
                       </div>
                       <div>
@@ -187,7 +187,7 @@ export default function AdminCustomers() {
                   <td className="px-5 py-3.5 text-right">
                     <a
                       href={`/admin/customers/${c.id}`}
-                      className="inline-flex items-center gap-1 text-xs text-[#1E3A5F] hover:underline"
+                      className="inline-flex items-center gap-1 text-xs text-brand-blue hover:underline"
                     >
                       Details
                       <ArrowRight className="w-3 h-3" />
@@ -205,8 +205,8 @@ export default function AdminCustomers() {
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg">
             <div className="flex items-center justify-between p-6 border-b border-slate-100">
-              <h2 className="text-lg font-semibold text-slate-800">Nieuwe klant</h2>
-              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600">
+              <h2 className="text-lg font-semibold text-brand-heading">Nieuwe klant</h2>
+              <button onClick={() => setShowModal(false)} className="text-slate-400 hover:text-slate-600 rounded-full">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -222,8 +222,8 @@ export default function AdminCustomers() {
                       onClick={() => setForm({ ...form, type: t })}
                       className={`flex-1 py-2 rounded-lg text-sm font-medium border transition-all ${
                         form.type === t
-                          ? "bg-[#1E3A5F] text-white border-[#1E3A5F]"
-                          : "bg-white text-slate-600 border-slate-200 hover:border-[#1E3A5F]"
+                          ? "bg-brand-blue text-white border-brand-blue"
+                          : "bg-white text-slate-600 border-slate-200 hover:border-brand-blue"
                       }`}
                     >
                       {t.charAt(0).toUpperCase() + t.slice(1)}
@@ -241,7 +241,7 @@ export default function AdminCustomers() {
                       type="text"
                       value={form.firstName}
                       onChange={(e) => setForm({ ...form, firstName: e.target.value })}
-                      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                     />
                   </div>
                   <div>
@@ -250,7 +250,7 @@ export default function AdminCustomers() {
                       type="text"
                       value={form.lastName}
                       onChange={(e) => setForm({ ...form, lastName: e.target.value })}
-                      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                     />
                   </div>
                 </div>
@@ -261,7 +261,7 @@ export default function AdminCustomers() {
                     type="text"
                     value={form.companyName}
                     onChange={(e) => setForm({ ...form, companyName: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
               )}
@@ -276,7 +276,7 @@ export default function AdminCustomers() {
                   required
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                 />
               </div>
 
@@ -287,7 +287,7 @@ export default function AdminCustomers() {
                   type="tel"
                   value={form.phone}
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                 />
               </div>
 
@@ -298,7 +298,7 @@ export default function AdminCustomers() {
                   rows={2}
                   value={form.notes}
                   onChange={(e) => setForm({ ...form, notes: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 resize-none"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 resize-none"
                 />
               </div>
 
@@ -306,14 +306,14 @@ export default function AdminCustomers() {
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
-                  className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                  className="flex-1 py-2.5 border border-slate-200 rounded-full text-sm font-medium text-slate-600 hover:bg-slate-50 transition-colors"
                 >
                   Annuleren
                 </button>
                 <button
                   type="submit"
                   disabled={createMutation.isPending}
-                  className="flex-1 py-2.5 bg-[#1E3A5F] text-white rounded-lg text-sm font-medium hover:bg-[#2a4f7a] transition-colors disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue text-white rounded-full text-sm font-medium hover:bg-brand-heading transition-colors disabled:opacity-60"
                 >
                   {createMutation.isPending ? "Opslaan..." : "Klant aanmaken"}
                 </button>

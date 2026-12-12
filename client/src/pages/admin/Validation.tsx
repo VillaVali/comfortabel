@@ -63,7 +63,7 @@ function PendingValidationSection() {
         <div className="w-9 h-9 bg-emerald-100 rounded-lg flex items-center justify-center">
           <BadgeCheck className="w-5 h-5 text-emerald-600" />
         </div>
-        <h2 className="text-lg font-semibold text-slate-800">Nieuwe woningen — wacht op validatie</h2>
+        <h2 className="text-lg font-semibold text-brand-heading">Nieuwe woningen — wacht op validatie</h2>
         {items.length > 0 && (
           <span className="ml-auto text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-700">
             {items.length}
@@ -97,7 +97,7 @@ function PendingValidationSection() {
               <button
                 onClick={() => validate.mutate({ propertyId: p.propertyId })}
                 disabled={validate.isPending}
-                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
+                className="px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-full flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
               >
                 <BadgeCheck className="w-4 h-4" /> Valideren &amp; vrijgeven
               </button>
@@ -137,7 +137,7 @@ function ClaimsSection() {
         <div className="w-9 h-9 bg-amber-100 rounded-lg flex items-center justify-center">
           <Clock className="w-5 h-5 text-amber-600" />
         </div>
-        <h2 className="text-lg font-semibold text-slate-800">Openstaande koppelingsverzoeken</h2>
+        <h2 className="text-lg font-semibold text-brand-heading">Openstaande koppelingsverzoeken</h2>
         {claims.length > 0 && (
           <span className="ml-auto text-xs font-bold px-2.5 py-1 rounded-full bg-amber-100 text-amber-700">
             {claims.length}
@@ -182,14 +182,14 @@ function ClaimsSection() {
                     confirm.mutate({ memberId: c.memberId, role: (roleChoice[c.memberId] ?? "owner") as any })
                   }
                   disabled={confirm.isPending}
-                  className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
+                  className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-full flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" /> Bevestig
                 </button>
                 <button
                   onClick={() => revoke.mutate({ memberId: c.memberId })}
                   disabled={revoke.isPending}
-                  className="px-3 py-2 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-medium rounded-lg flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
+                  className="px-3 py-2 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-medium rounded-full flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   <X className="w-4 h-4" /> Wijs af
                 </button>
@@ -229,7 +229,7 @@ function ChangeRequestsSection() {
         <div className="w-9 h-9 bg-blue-100 rounded-lg flex items-center justify-center">
           <FileEdit className="w-5 h-5 text-blue-600" />
         </div>
-        <h2 className="text-lg font-semibold text-slate-800">Wijzigverzoeken (gevalideerde velden)</h2>
+        <h2 className="text-lg font-semibold text-brand-heading">Wijzigverzoeken (gevalideerde velden)</h2>
         {requests.length > 0 && (
           <span className="ml-auto text-xs font-bold px-2.5 py-1 rounded-full bg-blue-100 text-blue-700">
             {requests.length}
@@ -283,14 +283,14 @@ function ChangeRequestsSection() {
                 <button
                   onClick={() => approve.mutate({ id: r.id })}
                   disabled={approve.isPending}
-                  className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-lg flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
+                  className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-medium rounded-full flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   <Check className="w-4 h-4" /> Goedkeuren
                 </button>
                 <button
                   onClick={() => reject.mutate({ id: r.id })}
                   disabled={reject.isPending}
-                  className="px-3 py-2 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-medium rounded-lg flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
+                  className="px-3 py-2 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-medium rounded-full flex items-center gap-1.5 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   <X className="w-4 h-4" /> Afwijzen
                 </button>
@@ -320,10 +320,10 @@ function RolesSection() {
   return (
     <section className="bg-white rounded-2xl border border-slate-200 p-6">
       <div className="flex items-center gap-3 mb-1">
-        <div className="w-9 h-9 bg-[#1E3A5F]/10 rounded-lg flex items-center justify-center">
-          <ShieldCheck className="w-5 h-5 text-[#1E3A5F]" />
+        <div className="w-9 h-9 bg-brand-blue/10 rounded-lg flex items-center justify-center">
+          <ShieldCheck className="w-5 h-5 text-brand-blue" />
         </div>
-        <h2 className="text-lg font-semibold text-slate-800">Rolbeheer</h2>
+        <h2 className="text-lg font-semibold text-brand-heading">Rolbeheer</h2>
       </div>
       <p className="text-sm text-slate-500 mb-5">
         Alleen Beheerders en Managers mogen gebruikers beheren. Medewerkers kunnen claims en
@@ -336,7 +336,7 @@ function RolesSection() {
         <div className="space-y-2">
           {users.map((u) => (
             <div key={u.id} className="flex items-center gap-3 p-3 bg-slate-50 rounded-xl">
-              <div className="w-8 h-8 rounded-full bg-[#C9A84C]/20 flex items-center justify-center text-[#1E3A5F] font-bold text-xs flex-shrink-0">
+              <div className="w-8 h-8 rounded-full bg-brand-light/20 flex items-center justify-center text-brand-blue font-bold text-xs flex-shrink-0">
                 {u.name?.charAt(0) || "?"}
               </div>
               <div className="flex-1 min-w-0">

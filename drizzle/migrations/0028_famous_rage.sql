@@ -1,0 +1,3 @@
+ALTER TABLE `partnerOrganizations` ADD CONSTRAINT `s6_partnerOrganizations_identity_unique` UNIQUE(`id`,`tenantKey`,`testBatchKey`);--> statement-breakpoint
+ALTER TABLE `partnerApiCredentials` ADD CONSTRAINT `s6_credential_org_tenant_batch_fk` FOREIGN KEY (`partnerOrganizationId`,`tenantKey`,`testBatchKey`) REFERENCES `partnerOrganizations`(`id`,`tenantKey`,`testBatchKey`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `partnerSubmissions` ADD CONSTRAINT `s6_submission_org_tenant_batch_fk` FOREIGN KEY (`partnerOrganizationId`,`tenantKey`,`testBatchKey`) REFERENCES `partnerOrganizations`(`id`,`tenantKey`,`testBatchKey`) ON DELETE no action ON UPDATE no action;

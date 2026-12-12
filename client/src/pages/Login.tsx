@@ -1,6 +1,9 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { Building2, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
+import { CURRENT_LEGAL_FOOTER } from "../../../shared/legalConfig";
+import { safeLoginReturn } from "../../../shared/loginReturn";
+import BrandLoadingScreen from "@/components/BrandLoadingScreen";
 
 export default function Login() {
   const { login, isAuthenticated, user, loading } = useAuth();
@@ -17,7 +20,8 @@ export default function Login() {
         user.role === "admin" ||
         user.role === "manager" ||
         user.role === "comfortabel_employee";
-      window.location.href = isStaff ? "/admin" : "/mijn";
+      const returnPath = safeLoginReturn(new URLSearchParams(window.location.search).get("next"));
+      window.location.href = returnPath || (isStaff ? "/admin" : "/mijn");
     }
   }, [loading, isAuthenticated, user]);
 
@@ -34,64 +38,68 @@ export default function Login() {
   };
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F5F7FA]">
-        <Loader2 className="w-8 h-8 animate-spin text-[#1E3A5F]" />
-      </div>
-    );
+    return <BrandLoadingScreen />;
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-[#1E3A5F] to-[#0f2340] px-4">
+    <div className="min-h-screen flex items-center justify-center bg-brand-cream text-brand-text px-4">
       <div className="w-full max-w-md">
         {/* Logo */}
         <div className="text-center mb-8">
           <div className="flex justify-center mb-4">
             <img
-              src="/manus-storage/comfortabel-logo_8c90d4c3.png"
+              src="/brand/comfortabel-logo.png"
               alt="Comfortabel — zorgeloos wonen"
-              className="h-14 w-auto object-contain brightness-0 invert"
+              className="h-14 w-auto object-contain"
             />
           </div>
-          <p className="text-sm text-white/60 mt-1">Grip op je woning. Rust in je hoofd.</p>
+          <p className="text-sm text-brand-text mt-1">Grip op je woning. Rust in je hoofd.</p>
         </div>
 
         {/* Card */}
-        <div className="bg-white rounded-2xl shadow-2xl p-8">
-          <h2 className="text-xl font-semibold text-gray-800 mb-6">Inloggen</h2>
+        <div className="bg-white rounded-[20px] shadow-2xl p-8">
+          <h2 className="text-xl font-semibold text-brand-heading mb-6">Inloggen</h2>
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="login-email" className="block text-sm font-medium text-gray-700 mb-1">
                 E-mailadres
               </label>
               <input
+                id="login-email"
                 type="email"
+                autoComplete="username"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "login-error" : undefined}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="naam@voorbeeld.nl"
                 required
                 autoFocus
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] focus:border-transparent transition"
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue focus:border-transparent transition"
               />
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
+              <label htmlFor="login-password" className="block text-sm font-medium text-gray-700 mb-1">
                 Wachtwoord
               </label>
               <input
+                id="login-password"
                 type="password"
+                autoComplete="current-password"
+                aria-invalid={Boolean(error)}
+                aria-describedby={error ? "login-error" : undefined}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
                 required
-                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] focus:border-transparent transition"
+                className="w-full px-4 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue focus:border-transparent transition"
               />
             </div>
 
             {error && (
-              <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
+              <div id="login-error" role="alert" className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">
                 {error}
               </div>
             )}
@@ -99,7 +107,7 @@ export default function Login() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full py-2.5 px-4 bg-[#1E3A5F] hover:bg-[#162d4a] text-white font-medium rounded-lg text-sm transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-[0.97]"
+              className="w-full py-2.5 px-4 bg-brand-blue hover:bg-brand-hover text-white font-medium rounded-full text-sm transition disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 active:scale-[0.97]"
             >
               {submitting ? (
                 <>
@@ -118,15 +126,15 @@ export default function Login() {
             </a>
             <p className="text-xs text-gray-400">
               Nog geen account?{" "}
-              <a href="/registreren" className="text-[#C9A84C] hover:text-[#b8943d] font-medium transition-colors">
+              <a href="/aanmelden" className="text-brand-heading hover:text-brand-hover font-medium transition-colors">
                 Gratis aanmelden
               </a>
             </p>
           </div>
         </div>
 
-        <p className="text-center text-xs text-white/30 mt-6">
-          © {new Date().getFullYear()} Comfortabel® — Alle rechten voorbehouden
+        <p className="text-center text-xs text-brand-text mt-6">
+          {CURRENT_LEGAL_FOOTER}
         </p>
       </div>
     </div>

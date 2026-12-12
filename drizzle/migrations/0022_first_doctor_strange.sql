@@ -1,0 +1,1 @@
+ALTER TABLE `videoSessions` ADD `fixtureId` varchar(120) NOT NULL;

@@ -6,6 +6,10 @@ export default defineConfig({
     include: ["server/**/*.test.ts"],
     environment: "node",
     globals: false,
+    // Transactional MySQL integration fixtures run one worker to prevent
+    // concurrent test-batch resets from causing locks or false count failures.
+    pool: "forks",
+    poolOptions: { forks: { singleFork: true } },
   },
   resolve: {
     alias: {

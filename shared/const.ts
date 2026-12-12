@@ -2,6 +2,10 @@ export const COOKIE_NAME = "mc_session";
 
 export const APP_NAME = "MijnComfortabel";
 
+// ─── Founding 100 Pilot ───────────────────────────────────────────────────────
+
+export const FOUNDING_DISCOUNT_PERCENT = 50; // 50% discount for Founding 100 members
+
 // ─── Subscription Tiers ───────────────────────────────────────────────────────
 
 export type SubscriptionTier = "free" | "digital" | "basis" | "plus" | "premium";
@@ -23,7 +27,7 @@ export const SUBSCRIPTION_PRICES: Record<SubscriptionTier, number> = {
   digital: 9.95,
   basis: 49,
   plus: 89,
-  premium: 149,
+  premium: 129,
 };
 
 export const SUBSCRIPTION_COLORS: Record<SubscriptionTier, string> = {
@@ -36,10 +40,10 @@ export const SUBSCRIPTION_COLORS: Record<SubscriptionTier, string> = {
 
 export const SUBSCRIPTION_DESCRIPTIONS: Record<SubscriptionTier, string> = {
   free: "Beperkt woning- of bedrijfspaspoort — gratis voor altijd",
-  digital: "Uitgebreid digitaal woningdossier met slimme herinneringen",
-  basis: "1 inspectiebezoek per jaar + jaarlijks onderhoudsrapport",
-  plus: "2 bezoeken, 6 onderhoudsuren en WhatsApp-ondersteuning",
-  premium: "4 bezoeken, 12 uren en een vast technisch aanspreekpunt",
+  digital: "Digitaal met MATI — uw digitale huisvriend en slimme herinneringen",
+  basis: "1 bezoek per jaar + Digitaal met MATI",
+  plus: "2 bezoeken per jaar + Digitaal met MATI",
+  premium: "4 bezoeken per jaar + Digitaal met MATI",
 };
 
 // Feature flags per tier — true = beschikbaar
@@ -99,8 +103,8 @@ export const PLAN_FEATURES: Record<SubscriptionTier, Record<FeatureKey, boolean>
     kortingArbeid: false,
     kortingMateriaal: false,
     voorrangPlanning: false,
-    onderhoudsuren6: false,
-    onderhoudsuren12: false,
+    onderhoudsuren6: true,
+    onderhoudsuren12: true,
     whatsappSupport: false,
     calamiteitencoord: false,
     actiefOpvolging: false,
@@ -131,8 +135,8 @@ export const PLAN_FEATURES: Record<SubscriptionTier, Record<FeatureKey, boolean>
     kortingArbeid: false,
     kortingMateriaal: false,
     voorrangPlanning: false,
-    onderhoudsuren6: false,
-    onderhoudsuren12: false,
+    onderhoudsuren6: true,
+    onderhoudsuren12: true,
     whatsappSupport: false,
     calamiteitencoord: false,
     actiefOpvolging: false,
@@ -163,8 +167,8 @@ export const PLAN_FEATURES: Record<SubscriptionTier, Record<FeatureKey, boolean>
     kortingArbeid: true,
     kortingMateriaal: true,
     voorrangPlanning: true,
-    onderhoudsuren6: false,
-    onderhoudsuren12: false,
+    onderhoudsuren6: true,
+    onderhoudsuren12: true,
     whatsappSupport: false,
     calamiteitencoord: false,
     actiefOpvolging: false,
@@ -196,7 +200,7 @@ export const PLAN_FEATURES: Record<SubscriptionTier, Record<FeatureKey, boolean>
     kortingMateriaal: true,
     voorrangPlanning: true,
     onderhoudsuren6: true,
-    onderhoudsuren12: false,
+    onderhoudsuren12: true,
     whatsappSupport: true,
     calamiteitencoord: true,
     actiefOpvolging: true,
@@ -261,14 +265,14 @@ export const FEATURE_LABELS: Record<FeatureKey, string> = {
   kortingArbeid: "Korting op arbeid",
   kortingMateriaal: "Korting op materiaalopslag",
   voorrangPlanning: "Voorrang bij reguliere planning",
-  onderhoudsuren6: "6 onderhoudsuren per jaar",
-  onderhoudsuren12: "12 onderhoudsuren per jaar",
   whatsappSupport: "WhatsApp ondersteuning",
   calamiteitencoord: "Calamiteitencoördinatie",
   actiefOpvolging: "Actieve opvolging aandachtspunten",
   prioriteitCalamiteiten: "Prioriteit bij calamiteiten",
   vasteContactpersoon: "Vast technisch aanspreekpunt",
   budgetplanning: "Onderhoudsbudgetplanning",
+  onderhoudsuren6: "Interne onderhoudsuren (niet publiek aangeboden)",
+  onderhoudsuren12: "Interne onderhoudsuren (niet publiek aangeboden)",
 };
 
 // Feature order for comparison table
@@ -295,8 +299,6 @@ export const FEATURE_ORDER: FeatureKey[] = [
   "kortingArbeid",
   "kortingMateriaal",
   "voorrangPlanning",
-  "onderhoudsuren6",
-  "onderhoudsuren12",
   "whatsappSupport",
   "calamiteitencoord",
   "actiefOpvolging",
@@ -308,11 +310,11 @@ export const FEATURE_ORDER: FeatureKey[] = [
 // ─── Woning Score ─────────────────────────────────────────────────────────────
 
 export const GRADE_LABELS: Record<string, string> = {
-  A: "Uitstekend onderhouden",
-  B: "Goed onderhouden",
-  C: "Aandacht nodig",
-  D: "Verhoogd risico",
-  E: "Achterstallig onderhoud",
+  A: "Hoge score in deze inspectie",
+  B: "Goede score in deze inspectie",
+  C: "Aandacht in deze inspectie",
+  D: "Lagere score in deze inspectie",
+  E: "Laagste score in deze inspectie",
 };
 
 export const GRADE_COLORS: Record<string, string> = {

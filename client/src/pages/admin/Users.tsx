@@ -58,7 +58,7 @@ export default function AdminUsers() {
         </p>
         <button
           onClick={() => setShowForm(!showForm)}
-          className="flex items-center gap-2 bg-[#1E3A5F] text-white px-4 py-2 rounded-lg text-sm font-medium hover:bg-[#162d4a] transition-colors"
+          className="flex items-center gap-2 bg-brand-blue text-white px-4 py-2 rounded-full text-sm font-medium hover:bg-brand-hover transition-colors"
         >
           {showForm ? <X className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
           {showForm ? "Annuleren" : "Nieuwe gebruiker"}
@@ -68,7 +68,7 @@ export default function AdminUsers() {
       {/* Create user form */}
       {showForm && (
         <div className="bg-white rounded-xl border border-slate-200 p-6 mb-6">
-          <h3 className="text-base font-semibold text-slate-800 mb-4">Nieuwe gebruiker aanmaken</h3>
+          <h3 className="text-base font-semibold text-brand-heading mb-4">Nieuwe gebruiker aanmaken</h3>
           <form onSubmit={handleCreate} className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-medium text-slate-600 mb-1">Naam *</label>
@@ -78,7 +78,7 @@ export default function AdminUsers() {
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                 placeholder="Voor- en achternaam"
                 required
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 focus:border-brand-blue"
               />
             </div>
 
@@ -90,7 +90,7 @@ export default function AdminUsers() {
                 onChange={(e) => setFormData({ ...formData, email: e.target.value })}
                 placeholder="naam@voorbeeld.nl"
                 required
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 focus:border-brand-blue"
               />
             </div>
 
@@ -104,12 +104,12 @@ export default function AdminUsers() {
                   placeholder="Tijdelijk wachtwoord"
                   required
                   minLength={8}
-                  className="w-full px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                  className="w-full px-3 py-2 pr-10 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 focus:border-brand-blue"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 rounded-full"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -121,7 +121,7 @@ export default function AdminUsers() {
               <select
                 value={formData.role}
                 onChange={(e) => setFormData({ ...formData, role: e.target.value as "user" | "admin" })}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 focus:border-[#1E3A5F]"
+                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 focus:border-brand-blue"
               >
                 <option value="user">Klant (portaal toegang)</option>
                 <option value="admin">Beheerder (volledige toegang)</option>
@@ -132,14 +132,14 @@ export default function AdminUsers() {
               <button
                 type="button"
                 onClick={() => { setShowForm(false); setFormData({ name: "", email: "", password: "", role: "user" }); }}
-                className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 border border-slate-200 rounded-lg hover:bg-slate-50 transition-colors"
+                className="px-4 py-2 text-sm text-slate-600 hover:text-slate-800 border border-slate-200 rounded-full hover:bg-slate-50 transition-colors"
               >
                 Annuleren
               </button>
               <button
                 type="submit"
                 disabled={createUser.isPending}
-                className="px-4 py-2 text-sm bg-[#1E3A5F] text-white rounded-lg hover:bg-[#162d4a] transition-colors disabled:opacity-60 flex items-center gap-2"
+                className="px-4 py-2 text-sm bg-brand-blue text-white rounded-full hover:bg-brand-hover transition-colors disabled:opacity-60 flex items-center gap-2"
               >
                 {createUser.isPending ? (
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
@@ -181,7 +181,7 @@ export default function AdminUsers() {
                       <div
                         className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${
                           u.role === "admin"
-                            ? "bg-[#1E3A5F] text-white"
+                            ? "bg-brand-blue text-white"
                             : "bg-slate-100 text-slate-600"
                         }`}
                       >
@@ -205,7 +205,7 @@ export default function AdminUsers() {
                     <span
                       className={`inline-flex items-center gap-1 text-xs px-2.5 py-1 rounded-full font-medium ${
                         u.role === "admin"
-                          ? "bg-[#1E3A5F]/10 text-[#1E3A5F]"
+                          ? "bg-brand-blue/10 text-brand-blue"
                           : "bg-slate-100 text-slate-600"
                       }`}
                     >
@@ -243,7 +243,7 @@ export default function AdminUsers() {
                       <select
                         value={u.role}
                         onChange={(e) => setRole.mutate({ id: u.id, role: e.target.value as "user" | "admin" })}
-                        className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 focus:outline-none focus:ring-1 focus:ring-[#1E3A5F]/20"
+                        className="text-xs border border-slate-200 rounded-lg px-2 py-1.5 text-slate-600 focus:outline-none focus:ring-1 focus:ring-brand-blue/20"
                       >
                         <option value="user">Klant</option>
                         <option value="admin">Beheerder</option>

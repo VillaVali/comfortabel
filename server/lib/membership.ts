@@ -65,6 +65,11 @@ export async function canUserAccessProperty(
     return true;
   }
 
+  // A membership row is authoritative. Do not let a pending, revoked, or
+  // malformed pending_applicant membership fall through to the legacy bridge.
+  // The bridge is exclusively for pre-migration properties with no membership.
+  if (membership.memberStatus !== null) return false;
+
   // Legacy bridge: linked via customers.userId.
   const prop = await db
     .select({ customerId: properties.customerId })

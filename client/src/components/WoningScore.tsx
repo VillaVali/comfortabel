@@ -1,9 +1,11 @@
+import { GRADE_DESCRIPTIONS } from "@shared/scoreCopy";
+
 const GRADE_CONFIG = {
-  A: { color: "#16a34a", bg: "#dcfce7", label: "Uitstekend", description: "Woning is goed onderhouden" },
-  B: { color: "#4ade80", bg: "#f0fdf4", label: "Goed", description: "Kleine aandachtspunten" },
-  C: { color: "#eab308", bg: "#fefce8", label: "Aandacht nodig", description: "Meerdere punten vereisen actie" },
-  D: { color: "#f97316", bg: "#fff7ed", label: "Verhoogd risico", description: "Urgente punten aanwezig" },
-  E: { color: "#ef4444", bg: "#fef2f2", label: "Achterstallig", description: "Directe actie vereist" },
+  A: { color: "#16a34a", bg: "#dcfce7", label: "Inspectieklasse A", description: GRADE_DESCRIPTIONS.A },
+  B: { color: "#4ade80", bg: "#f0fdf4", label: "Inspectieklasse B", description: GRADE_DESCRIPTIONS.B },
+  C: { color: "#eab308", bg: "#fefce8", label: "Inspectieklasse C", description: GRADE_DESCRIPTIONS.C },
+  D: { color: "#f97316", bg: "#fff7ed", label: "Inspectieklasse D", description: GRADE_DESCRIPTIONS.D },
+  E: { color: "#ef4444", bg: "#fef2f2", label: "Inspectieklasse E", description: GRADE_DESCRIPTIONS.E },
 };
 
 interface WoningScoreProps {

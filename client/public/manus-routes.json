@@ -1,0 +1,133 @@
+{
+  "routes": [
+    {
+      "path": "/"
+    },
+    {
+      "path": "/login"
+    },
+    {
+      "path": "/registreren"
+    },
+    {
+      "path": "/wachtwoord-vergeten"
+    },
+    {
+      "path": "/wachtwoord-reset"
+    },
+    {
+      "path": "/abonnementen/bedankt"
+    },
+    {
+      "path": "/abonnementen"
+    },
+    {
+      "path": "/diensten"
+    },
+    {
+      "path": "/welkom"
+    },
+    {
+      "path": "/privacy"
+    },
+    {
+      "path": "/algemene-voorwaarden"
+    },
+    {
+      "path": "/herroepen"
+    },
+    {
+      "path": "/aanmelden/bedankt"
+    },
+    {
+      "path": "/aanmelden"
+    },
+    {
+      "path": "/founding-100/bedankt"
+    },
+    {
+      "path": "/founding-100"
+    },
+    {
+      "path": "/activeer/bevestigen"
+    },
+    {
+      "path": "/activeer/begeleid"
+    },
+    {
+      "path": "/activeer"
+    },
+    {
+      "path": "/lp/:slug"
+    },
+    {
+      "path": "/admin"
+    },
+    {
+      "path": "/admin/customers"
+    },
+    {
+      "path": "/admin/customers/:id"
+    },
+    {
+      "path": "/admin/properties"
+    },
+    {
+      "path": "/admin/properties/:id"
+    },
+    {
+      "path": "/admin/inspections/:id"
+    },
+    {
+      "path": "/admin/users"
+    },
+    {
+      "path": "/admin/control-center"
+    },
+    {
+      "path": "/admin/aanvragen-woningpaspoort"
+    },
+    {
+      "path": "/admin/marketing-acquisition"
+    },
+    {
+      "path": "/admin/validatie"
+    },
+    {
+      "path": "/admin/nulmetingen"
+    },
+    {
+      "path": "/admin/invoercentrum"
+    },
+    {
+      "path": "/admin/keten-demo"
+    },
+    {
+      "path": "/admin/importeer-nulmeting"
+    },
+    {
+      "path": "/mijn"
+    },
+    {
+      "path": "/mijn/profiel"
+    },
+    {
+      "path": "/mijn/privacy"
+    },
+    {
+      "path": "/mijn/credits"
+    },
+    {
+      "path": "/mijn/onboarding"
+    },
+    {
+      "path": "/mijn/woning/:id"
+    },
+    {
+      "path": "/mijn/woning/:propertyId/huismeester"
+    },
+    {
+      "path": "/mijn/woning/:propertyId/inspecties/:runId"
+    }
+  ]
+}

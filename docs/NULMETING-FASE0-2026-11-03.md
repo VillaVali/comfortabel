@@ -1,0 +1,18 @@
+# Nulmeting → rapport en MijnComfortabel — Fase 0
+
+**Datum:** 3 november 2026. **Baseline:** `ec7de29e17cf29f602ab12217ae44dbf196c620b`, branch `feature/intelligent-invoercentrum-sprint-a`. Alleen read-only bronnenonderzoek en lokale synthetische ontwikkeling; geen publicatie, externe AI, e-mail, echte import of gate-opening.
+
+| Status | Bestaande voorziening en concrete uitkomst |
+|---|---|
+| Bestaand en getest | Login, actieve-accountcontrole en `propertyMembers`-autorisatie; inspecties, inspectie-items, onderhoudspunten, planning en audit. Baselinebewijs: 352 tests groen; 12 opt-in overgeslagen. Deze oude testuitkomst is nog geen bewijs voor de nieuwe workflow. |
+| Aanwezig, maar niet operationeel vrijgegeven | Accountuitnodiging/activatie, MATI en media-upload zijn bewust fail-closed. YEPI/Invoercentrum verwerkt alleen afgeschermde synthetische concepten; video eindigt expliciet in `transcription_unavailable`. De Trust Layer scheidt feiten, afleiding en onbekenden. |
+| Aanwezig, maar onvolledig | `server/pdf.ts` maakt printbare HTML, geen gearchiveerde echte PDF-momentopnamen. Foto’s kunnen een inspectie-item krijgen; een gestructureerde tijdcode-/bewijsrelatie en rapportrevisie ontbreken. |
+| Ontbrekend voor deze opdracht | Idempotent nulmetingspakket, stabiele bevindingcodes en deelacties, oorzaak/risico/VvE/budgetbandbreedte, menselijke publicatiereview, immutable rapportversies uit dezelfde database, beveiligde bevinding-deeplink/QR, monitoringrondes met vergelijking en schriftelijk veiligheidsvrijgavebewijs. Specialistbeperking is nog niet gebouwd. |
+| Veiligheidsblokker | `/manus-storage/<key>` doet in de huidige code geen sessie-/woningcheck en geeft een signed redirect. Een publieke logo-proef bevestigt dit gedrag; er zijn geen klantbestanden geopend. Een onraadbare key is geen objectautorisatie. Geen echte foto/video via deze route. Nieuwe demonstratie gebruikt uitsluitend private lokale synthetische media achter account- én objectcontrole. |
+| Privacy/releaseblokker | De aanwezige Manon-AVG-vrijgave gaat over één intern inactief historisch dossier, niet over dit actieve media-/klantportaal of AI. Het aangeleverde nulmetingsprompt autoriseert bouwen en conceptvoorbereiding, niet stilzwijgend bestaande capabilities openen. |
+
+**Broncontrole:** via het door Patrick gekozen account `villavaliprojects@gmail.com` is de opgegeven Drive-map read-only bereikbaar. De actuele lijst bevat 33 JPG’s, 18 MP4-entries en één Google-document. MD5-metadata bevestigt één exact videoduplicaat: 17 unieke video’s, niet de eerder genoemde 13. Geen media gedownload of in een woning gekoppeld. De vijf genoemde exportbestanden zijn niet geüpload en niet gevonden met gerichte naamzoekactie. Een gevonden concept-Google-document bevat alleen een lege alinea, ook met `includeTabsContent=true`. Daardoor is het register met precies 19 echte bevindingen **niet beschikbaar**.
+
+**Uitvoering:** hergebruik `properties`, `inspections`, `inspectionItems`, `maintenanceIssues`, sessiecontext en kritieke audit. Voeg alleen inspectiegebonden detail-, bewijs-, import-, revisie- en monitoringsvelden/tabellen toe. Migreer uitsluitend de bestaande loopback-MySQL-testdatabase; de projectdatabase en bestaande elf accounts blijven ongemoeid. De echte Lomanstraat-koppeling wacht op bronregister, gecontroleerde huisnummertoevoeging en toepasselijke privacy-/mediarelease.
+
+**Welke beslissing kan Mati nu nemen?** Geen technisch oordeel over Lomanstraat. Wel signaleren dat bronregister en objectidentiteit ontbreken; V1/V2 blijven open totdat deskundige schriftelijke vrijgave bestaat. AI-provider blijft dicht.

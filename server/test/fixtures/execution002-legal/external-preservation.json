@@ -1,0 +1,13 @@
+{
+  "verifiedAt": "2026-12-10T23:09:38.329907+00:00",
+  "files": {
+    "/home/ubuntu/paid-date-release-receipt.json": {
+      "sha256": "2bd30e96e318a0ecb8de23a16741907dd881e20b78e6d475be5e9a03f1de2440",
+      "preserved": true
+    },
+    "/home/ubuntu/release-final-20261210/journey.json": {
+      "sha256": "aeaff534b6f220dfec41275c06902e9ba97ac04c781990b5616c33935a4d3d31",
+      "preserved": true
+    }
+  }
+}

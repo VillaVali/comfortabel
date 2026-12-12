@@ -1,0 +1,3 @@
+ALTER TABLE `documents` ADD `inspectionItemId` int;--> statement-breakpoint
+ALTER TABLE `documents` ADD `contextSource` enum('general','admin_inspection','customer_request') DEFAULT 'general' NOT NULL;--> statement-breakpoint
+ALTER TABLE `documents` ADD CONSTRAINT `documents_inspectionItemId_inspectionItems_id_fk` FOREIGN KEY (`inspectionItemId`) REFERENCES `inspectionItems`(`id`) ON DELETE no action ON UPDATE no action;

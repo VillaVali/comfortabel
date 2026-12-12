@@ -116,7 +116,8 @@ describe("auth.logout", () => {
 
 import {
   SUBSCRIPTION_LABELS, GRADE_LABELS, GRADE_COLORS,
-  PLAN_FEATURES, SUBSCRIPTION_TIERS, SUBSCRIPTION_PRICES,
+  PLAN_FEATURES, SUBSCRIPTION_TIERS, SUBSCRIPTION_PRICES, SUBSCRIPTION_DESCRIPTIONS,
+  FEATURE_ORDER,
 } from "../shared/const";
 
 describe("shared constants", () => {
@@ -166,6 +167,15 @@ describe("shared constants", () => {
     expect(prices[prices.length - 1]).toBeGreaterThan(prices[0]);
   });
 
+  it("publishes the corrected MATI offer without unconfirmed labour-hour promises", () => {
+    expect(SUBSCRIPTION_PRICES.digital).toBe(9.95);
+    expect(SUBSCRIPTION_PRICES.premium).toBe(129);
+    expect(SUBSCRIPTION_DESCRIPTIONS.digital).toContain("MATI");
+    expect(SUBSCRIPTION_DESCRIPTIONS.basis).toContain("Digitaal met MATI");
+    expect(FEATURE_ORDER).not.toContain("onderhoudsuren6");
+    expect(FEATURE_ORDER).not.toContain("onderhoudsuren12");
+  });
+
   it("GRADE_LABELS covers A through E", () => {
     ["A", "B", "C", "D", "E"].forEach((grade) => {
       expect(GRADE_LABELS[grade]).toBeDefined();
@@ -181,7 +191,7 @@ describe("shared constants", () => {
 
 // ── AI Huismeester Free-tier quota logic ──────────────────────────────────────
 
-const FREE_TIER_MONTHLY_LIMIT = 3;
+const FREE_TIER_MONTHLY_LIMIT = 1;
 
 function isQuotaExceeded(questionCount: number, limit: number): boolean {
   return questionCount >= limit;
@@ -194,16 +204,14 @@ function getMonthYear(date: Date): string {
 describe("AI Huismeester Free-tier quota", () => {
   it("allows questions below the limit", () => {
     expect(isQuotaExceeded(0, FREE_TIER_MONTHLY_LIMIT)).toBe(false);
-    expect(isQuotaExceeded(1, FREE_TIER_MONTHLY_LIMIT)).toBe(false);
-    expect(isQuotaExceeded(2, FREE_TIER_MONTHLY_LIMIT)).toBe(false);
   });
 
   it("blocks at exactly the limit", () => {
-    expect(isQuotaExceeded(3, FREE_TIER_MONTHLY_LIMIT)).toBe(true);
+    expect(isQuotaExceeded(1, FREE_TIER_MONTHLY_LIMIT)).toBe(true);
   });
 
   it("blocks above the limit", () => {
-    expect(isQuotaExceeded(4, FREE_TIER_MONTHLY_LIMIT)).toBe(true);
+    expect(isQuotaExceeded(2, FREE_TIER_MONTHLY_LIMIT)).toBe(true);
     expect(isQuotaExceeded(100, FREE_TIER_MONTHLY_LIMIT)).toBe(true);
   });
 

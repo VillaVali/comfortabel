@@ -47,25 +47,25 @@ export default function ChangeRequestDialog({
       onClick={onClose}
     >
       <div
-        className="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden"
+        className="bg-brand-cream text-brand-text rounded-[1.25rem] shadow-xl w-full max-w-md overflow-hidden"
         style={{ transformOrigin: "center" }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <div className="w-8 h-8 rounded-lg bg-[#1E3A5F]/10 flex items-center justify-center">
-              <Lock className="w-4 h-4 text-[#1E3A5F]" />
+            <div className="w-8 h-8 rounded-lg bg-brand-light flex items-center justify-center">
+              <Lock className="w-4 h-4 text-brand-heading" />
             </div>
-            <h3 className="font-semibold text-slate-800 text-sm">Correctie aanvragen</h3>
+            <h3 className="font-semibold text-brand-heading text-sm">Correctie aanvragen</h3>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 p-1">
+          <button onClick={onClose} className="text-brand-text hover:bg-brand-light hover:text-brand-ink rounded-full p-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading">
             <X className="w-4 h-4" />
           </button>
         </div>
 
         <div className="p-5 space-y-4">
-          <div className="flex items-start gap-2 text-xs bg-slate-50 border border-slate-200 rounded-lg p-3 text-slate-600">
-            <ShieldCheck className="w-4 h-4 text-[#C9A84C] flex-shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2 text-xs bg-brand-light/40 border border-brand-light rounded-2xl p-3 text-brand-text">
+            <ShieldCheck className="w-4 h-4 text-brand-heading flex-shrink-0 mt-0.5" />
             <span>
               <strong>{fieldLabel}</strong> is een beschermd veld ({catLabel}). U kunt het niet
               zelf wijzigen — uw voorstel wordt door Comfortabel gecontroleerd voordat het wordt
@@ -86,7 +86,7 @@ export default function ChangeRequestDialog({
               value={proposed}
               onChange={(e) => setProposed(e.target.value)}
               placeholder="Wat zou de juiste waarde moeten zijn?"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-heading focus:border-brand-heading"
             />
           </div>
 
@@ -97,7 +97,7 @@ export default function ChangeRequestDialog({
               onChange={(e) => setNote(e.target.value)}
               rows={3}
               placeholder="Bijv. bron of reden van de correctie"
-              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/30 resize-none"
+              className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-heading focus:border-brand-heading resize-none"
             />
           </div>
         </div>
@@ -105,7 +105,7 @@ export default function ChangeRequestDialog({
         <div className="px-5 py-4 border-t border-slate-100 flex justify-end gap-2">
           <button
             onClick={onClose}
-            className="px-4 py-2 text-sm font-medium text-slate-600 rounded-lg hover:bg-slate-100 transition-colors"
+            className="px-4 py-2 text-sm font-medium text-brand-heading rounded-full hover:bg-brand-hover hover:text-white transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading focus-visible:ring-offset-2"
           >
             Annuleren
           </button>
@@ -114,7 +114,7 @@ export default function ChangeRequestDialog({
             onClick={() =>
               create.mutate({ propertyId, fieldName, proposedValue: proposed.trim(), note: note.trim() || undefined })
             }
-            className="px-4 py-2 text-sm font-semibold text-white bg-[#1E3A5F] rounded-lg hover:opacity-90 transition-all disabled:opacity-50 inline-flex items-center gap-2"
+            className="px-4 py-2 text-sm font-semibold text-white bg-brand-deep rounded-full hover:bg-brand-hover transition-all disabled:opacity-50 inline-flex items-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-heading focus-visible:ring-offset-2"
             style={{ transition: "transform 160ms cubic-bezier(0.23,1,0.32,1)" }}
           >
             {create.isPending && <Loader2 className="w-4 h-4 animate-spin" />}

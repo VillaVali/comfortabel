@@ -113,11 +113,11 @@ export default function AdminCustomerDetail() {
         <div className="lg:col-span-1 space-y-5">
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="flex items-center gap-3 mb-4">
-              <div className="w-12 h-12 rounded-xl bg-[#1E3A5F] flex items-center justify-center text-white font-bold text-lg">
+              <div className="brand-panel w-12 h-12 rounded-xl bg-brand-blue flex items-center justify-center text-white font-bold text-lg">
                 {(displayName || "?").charAt(0).toUpperCase()}
               </div>
               <div>
-                <h2 className="font-semibold text-slate-800">{displayName || "—"}</h2>
+                <h2 className="font-semibold text-brand-heading">{displayName || "—"}</h2>
                 <span
                   className={`text-xs px-2 py-0.5 rounded-full ${
                     customer.type === "particulier"
@@ -160,10 +160,10 @@ export default function AdminCustomerDetail() {
           {/* Linked user + Invitation */}
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="flex items-center justify-between mb-3">
-              <h3 className="font-medium text-slate-800 text-sm">Portaal toegang</h3>
+              <h3 className="font-medium text-brand-heading text-sm">Portaal toegang</h3>
               <button
                 onClick={() => setShowLinkModal(true)}
-                className="text-xs text-[#1E3A5F] hover:underline flex items-center gap-1"
+                className="text-xs text-brand-blue hover:underline flex items-center gap-1 rounded-full"
               >
                 <Link className="w-3 h-3" />
                 Koppelen
@@ -193,7 +193,7 @@ export default function AdminCustomerDetail() {
                 <button
                   onClick={() => sendInvitation.mutate({ customerId, origin: window.location.origin })}
                   disabled={sendInvitation.isPending}
-                  className="flex items-center gap-1 text-xs bg-[#C9A84C] text-white px-2.5 py-1 rounded-lg hover:bg-[#b8923e] transition-colors disabled:opacity-60"
+                  className="flex items-center gap-1 text-xs bg-brand-blue text-white px-2.5 py-1 rounded-full hover:bg-brand-hover transition-colors disabled:opacity-60"
                 >
                   <Mail className="w-3 h-3" />
                   {sendInvitation.isPending ? "Versturen..." : "Uitnodiging sturen"}
@@ -228,10 +228,10 @@ export default function AdminCustomerDetail() {
         <div className="lg:col-span-2">
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-              <h2 className="font-semibold text-slate-800">Woningen ({properties.length})</h2>
+              <h2 className="font-semibold text-brand-heading">Woningen ({properties.length})</h2>
               <button
                 onClick={() => setShowPropertyModal(true)}
-                className="flex items-center gap-1.5 bg-[#1E3A5F] text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-[#2a4f7a] transition-colors"
+                className="flex items-center gap-1.5 bg-brand-blue text-white px-3 py-1.5 rounded-full text-xs font-medium hover:bg-brand-heading transition-colors"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Woning toevoegen
@@ -244,7 +244,7 @@ export default function AdminCustomerDetail() {
                 <p className="text-slate-400 text-sm">Nog geen woningen</p>
                 <button
                   onClick={() => setShowPropertyModal(true)}
-                  className="mt-2 text-xs text-[#1E3A5F] hover:underline"
+                  className="mt-2 text-xs text-brand-blue hover:underline rounded-full"
                 >
                   Eerste woning toevoegen →
                 </button>
@@ -255,7 +255,7 @@ export default function AdminCustomerDetail() {
                   <a
                     key={p.id}
                     href={`/admin/properties/${p.id}`}
-                    className="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition-colors group"
+                    className="flex items-center gap-4 px-5 py-4 hover:bg-slate-50 transition-colors group rounded-full"
                   >
                     <div className="w-10 h-10 bg-slate-100 rounded-xl flex items-center justify-center flex-shrink-0">
                       <Home className="w-5 h-5 text-slate-400" />
@@ -271,7 +271,7 @@ export default function AdminCustomerDetail() {
                       </p>
                     </div>
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      <span className="text-xs px-2 py-0.5 bg-[#1E3A5F]/10 text-[#1E3A5F] rounded-full">
+                      <span className="text-xs px-2 py-0.5 bg-brand-blue/10 text-brand-blue rounded-full">
                         {p.subscriptionType}
                       </span>
                       <ArrowRight className="w-4 h-4 text-slate-300 group-hover:text-slate-500 transition-colors" />
@@ -289,8 +289,8 @@ export default function AdminCustomerDetail() {
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between p-6 border-b border-slate-100 sticky top-0 bg-white">
-              <h2 className="text-lg font-semibold text-slate-800">Woning toevoegen</h2>
-              <button onClick={() => setShowPropertyModal(false)} className="text-slate-400 hover:text-slate-600">
+              <h2 className="text-lg font-semibold text-brand-heading">Woning toevoegen</h2>
+              <button onClick={() => setShowPropertyModal(false)} className="text-slate-400 hover:text-slate-600 rounded-full">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -303,7 +303,7 @@ export default function AdminCustomerDetail() {
                     required
                     value={propertyForm.street}
                     onChange={(e) => setPropertyForm({ ...propertyForm, street: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
                 <div>
@@ -313,7 +313,7 @@ export default function AdminCustomerDetail() {
                     required
                     value={propertyForm.houseNumber}
                     onChange={(e) => setPropertyForm({ ...propertyForm, houseNumber: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
               </div>
@@ -325,7 +325,7 @@ export default function AdminCustomerDetail() {
                     required
                     value={propertyForm.postalCode}
                     onChange={(e) => setPropertyForm({ ...propertyForm, postalCode: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
                 <div>
@@ -335,7 +335,7 @@ export default function AdminCustomerDetail() {
                     required
                     value={propertyForm.city}
                     onChange={(e) => setPropertyForm({ ...propertyForm, city: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
               </div>
@@ -348,7 +348,7 @@ export default function AdminCustomerDetail() {
                     max="2025"
                     value={propertyForm.buildYear}
                     onChange={(e) => setPropertyForm({ ...propertyForm, buildYear: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
                 <div>
@@ -357,7 +357,7 @@ export default function AdminCustomerDetail() {
                     type="number"
                     value={propertyForm.surfaceM2}
                     onChange={(e) => setPropertyForm({ ...propertyForm, surfaceM2: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
               </div>
@@ -367,7 +367,7 @@ export default function AdminCustomerDetail() {
                   <select
                     value={propertyForm.propertyType}
                     onChange={(e) => setPropertyForm({ ...propertyForm, propertyType: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   >
                     {["tussenwoning", "hoekwoning", "vrijstaand", "appartement", "bedrijfspand", "overig"].map((t) => (
                       <option key={t} value={t}>{t}</option>
@@ -379,7 +379,7 @@ export default function AdminCustomerDetail() {
                   <select
                     value={propertyForm.subscriptionType}
                     onChange={(e) => setPropertyForm({ ...propertyForm, subscriptionType: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   >
                     {["basis", "plus", "premium", "vve", "verhuur"].map((t) => (
                       <option key={t} value={t}>{t}</option>
@@ -391,14 +391,14 @@ export default function AdminCustomerDetail() {
                 <button
                   type="button"
                   onClick={() => setShowPropertyModal(false)}
-                  className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50"
+                  className="flex-1 py-2.5 border border-slate-200 rounded-full text-sm font-medium text-slate-600 hover:bg-slate-50"
                 >
                   Annuleren
                 </button>
                 <button
                   type="submit"
                   disabled={createProperty.isPending}
-                  className="flex-1 py-2.5 bg-[#1E3A5F] text-white rounded-lg text-sm font-medium hover:bg-[#2a4f7a] disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue text-white rounded-full text-sm font-medium hover:bg-brand-heading disabled:opacity-60"
                 >
                   {createProperty.isPending ? "Opslaan..." : "Woning aanmaken"}
                 </button>
@@ -413,8 +413,8 @@ export default function AdminCustomerDetail() {
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-sm">
             <div className="flex items-center justify-between p-6 border-b border-slate-100">
-              <h2 className="text-lg font-semibold text-slate-800">Gebruiker koppelen</h2>
-              <button onClick={() => setShowLinkModal(false)} className="text-slate-400 hover:text-slate-600">
+              <h2 className="text-lg font-semibold text-brand-heading">Gebruiker koppelen</h2>
+              <button onClick={() => setShowLinkModal(false)} className="text-slate-400 hover:text-slate-600 rounded-full">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -427,7 +427,7 @@ export default function AdminCustomerDetail() {
                 <select
                   value={linkUserId}
                   onChange={(e) => setLinkUserId(e.target.value)}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                 >
                   <option value="">Selecteer gebruiker...</option>
                   {allUsers.filter(u => u.role === "user").map((u) => (
@@ -440,14 +440,14 @@ export default function AdminCustomerDetail() {
               <div className="flex gap-3">
                 <button
                   onClick={() => setShowLinkModal(false)}
-                  className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50"
+                  className="flex-1 py-2.5 border border-slate-200 rounded-full text-sm font-medium text-slate-600 hover:bg-slate-50"
                 >
                   Annuleren
                 </button>
                 <button
                   disabled={!linkUserId || linkUser.isPending}
                   onClick={() => linkUser.mutate({ userId: Number(linkUserId), customerId })}
-                  className="flex-1 py-2.5 bg-[#1E3A5F] text-white rounded-lg text-sm font-medium hover:bg-[#2a4f7a] disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue text-white rounded-full text-sm font-medium hover:bg-brand-heading disabled:opacity-60"
                 >
                   {linkUser.isPending ? "Koppelen..." : "Koppelen"}
                 </button>

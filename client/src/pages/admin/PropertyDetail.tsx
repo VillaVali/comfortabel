@@ -1,3 +1,4 @@
+import { SUBSCRIPTION_DISPLAY_COLORS as SUBSCRIPTION_COLORS } from "@/lib/brand";
 import { useState } from "react";
 import DocumentsPanel from "../../components/DocumentsPanel";
 import { useParams } from "wouter";
@@ -10,9 +11,10 @@ import {
   Clock, X, FileText, CreditCard, Pencil, ChevronDown, ChevronUp,
 } from "lucide-react";
 import {
-  SUBSCRIPTION_LABELS, SUBSCRIPTION_COLORS, SUBSCRIPTION_PRICES,
+  SUBSCRIPTION_LABELS, SUBSCRIPTION_PRICES,
   SUBSCRIPTION_TIERS, type SubscriptionTier,
 } from "@shared/const";
+import { canCreateZeroMeasurement, getInspectionSectionLabel } from "@shared/inspectionRules";
 
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -39,7 +41,7 @@ function Input({ value, onChange, type = "text", placeholder }: {
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
       placeholder={placeholder}
-      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
     />
   );
 }
@@ -54,7 +56,7 @@ function Select({ value, onChange, options }: {
     <select
       value={value ?? ""}
       onChange={(e) => onChange(e.target.value)}
-      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+      className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
     >
       <option value="">— Selecteer —</option>
       {options.map((o) => (
@@ -73,7 +75,7 @@ function Toggle({ checked, onChange, label }: {
     <label className="flex items-center gap-2 cursor-pointer">
       <div
         onClick={() => onChange(!checked)}
-        className={`w-10 h-5 rounded-full transition-colors flex items-center px-0.5 ${checked ? "bg-[#1E3A5F]" : "bg-slate-200"}`}
+        className={`w-10 h-5 rounded-full transition-colors flex items-center px-0.5 ${checked ? "bg-brand-blue" : "bg-slate-200"}`}
       >
         <div className={`w-4 h-4 bg-white rounded-full shadow transition-transform ${checked ? "translate-x-5" : "translate-x-0"}`} />
       </div>
@@ -126,8 +128,14 @@ function PaspoortEditModal({
   ];
 
   const handleSave = () => {
-    const { id, ...data } = form;
-    onSave(data);
+    const { id: _id, ...data } = form;
+    // The API schema uses optional fields, not nullable fields. The property
+    // query returns null for empty DB columns, so never send those placeholders
+    // back when saving one edited value (for example residents).
+    const cleaned = Object.fromEntries(
+      Object.entries(data).filter(([, value]) => value !== null && value !== undefined && value !== ""),
+    );
+    onSave(cleaned);
   };
 
   return (
@@ -136,10 +144,10 @@ function PaspoortEditModal({
         {/* Header */}
         <div className="flex items-center justify-between p-5 border-b border-slate-100 flex-shrink-0">
           <div>
-            <h2 className="text-base font-semibold text-slate-800">Woningpaspoort bewerken</h2>
+            <h2 className="text-base font-semibold text-brand-heading">Woningpaspoort bewerken</h2>
             <p className="text-xs text-slate-500 mt-0.5">{property.street} {property.houseNumber}, {property.city}</p>
           </div>
-          <button onClick={onClose} className="text-slate-400 hover:text-slate-600">
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 rounded-full">
             <X className="w-5 h-5" />
           </button>
         </div>
@@ -152,7 +160,7 @@ function PaspoortEditModal({
               onClick={() => setActiveTab(i)}
               className={`px-4 py-2.5 text-xs font-medium whitespace-nowrap transition-colors border-b-2 ${
                 activeTab === i
-                  ? "border-[#1E3A5F] text-[#1E3A5F]"
+                  ? "border-brand-blue text-brand-blue"
                   : "border-transparent text-slate-500 hover:text-slate-700"
               }`}
             >
@@ -213,7 +221,7 @@ function PaspoortEditModal({
                     value={(form.notes as string) ?? ""}
                     onChange={(e) => set("notes", e.target.value)}
                     rows={3}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 resize-none"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 resize-none"
                   />
                 </Field>
               </div>
@@ -490,7 +498,7 @@ function PaspoortEditModal({
                     onChange={(e) => set("sustainabilityMeasures", e.target.value)}
                     rows={3}
                     placeholder="bijv. Spouwmuurisolatie, HR++ glas, Zonnepanelen"
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 resize-none"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 resize-none"
                   />
                 </Field>
               </div>
@@ -501,7 +509,7 @@ function PaspoortEditModal({
                     onChange={(e) => set("subsidiesApplied", e.target.value)}
                     rows={2}
                     placeholder="bijv. ISDE, SEEH, Salderingsregeling"
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 resize-none"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 resize-none"
                   />
                 </Field>
               </div>
@@ -513,14 +521,14 @@ function PaspoortEditModal({
         <div className="flex gap-3 p-5 border-t border-slate-100 flex-shrink-0">
           <button
             onClick={onClose}
-            className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50"
+            className="flex-1 py-2.5 border border-slate-200 rounded-full text-sm font-medium text-slate-600 hover:bg-slate-50"
           >
             Annuleren
           </button>
           <button
             onClick={handleSave}
             disabled={isSaving}
-            className="flex-1 py-2.5 bg-[#1E3A5F] text-white rounded-lg text-sm font-medium hover:bg-[#2a4f7a] disabled:opacity-60"
+            className="flex-1 py-2.5 bg-brand-blue text-white rounded-full text-sm font-medium hover:bg-brand-heading disabled:opacity-60"
           >
             {isSaving ? "Opslaan..." : "Opslaan"}
           </button>
@@ -546,6 +554,7 @@ export default function AdminPropertyDetail() {
   });
 
   const [selectedTier, setSelectedTier] = useState<SubscriptionTier | "">("");
+  const [followUpInspectionType, setFollowUpInspectionType] = useState<"jaarlijks" | "tussentijds" | "calamiteit">("jaarlijks");
 
   const { data: property, refetch: refetchProperty } = trpc.properties.get.useQuery({ id: propertyId });
   const { data: inspections = [], refetch: refetchInspections } = trpc.inspections.listByProperty.useQuery({ propertyId });
@@ -590,6 +599,7 @@ export default function AdminPropertyDetail() {
   });
 
   const latestInspection = inspections[0];
+  const canStartZeroMeasurement = canCreateZeroMeasurement(inspections);
 
   const priorityConfig = {
     laag: { color: "text-slate-500", bg: "bg-slate-50", label: "Laag" },
@@ -602,6 +612,7 @@ export default function AdminPropertyDetail() {
     open: { color: "text-red-600", bg: "bg-red-50", icon: AlertTriangle, label: "Open" },
     in_behandeling: { color: "text-orange-600", bg: "bg-orange-50", icon: Clock, label: "In behandeling" },
     gepland: { color: "text-blue-600", bg: "bg-blue-50", icon: Clock, label: "Gepland" },
+    uitgevoerd: { color: "text-purple-600", bg: "bg-purple-50", icon: CheckCircle, label: "Uitgevoerd" },
     afgerond: { color: "text-emerald-600", bg: "bg-emerald-50", icon: CheckCircle, label: "Afgerond" },
   };
 
@@ -644,7 +655,7 @@ export default function AdminPropertyDetail() {
               </div>
               <button
                 onClick={() => setShowPaspoortModal(true)}
-                className="flex items-center gap-1.5 text-xs text-[#1E3A5F] hover:bg-slate-50 px-2 py-1.5 rounded-lg border border-slate-200 font-medium"
+                className="flex items-center gap-1.5 text-xs text-brand-blue hover:bg-slate-50 px-2 py-1.5 rounded-full border border-slate-200 font-medium"
               >
                 <Pencil className="w-3.5 h-3.5" />
                 Bewerken
@@ -719,14 +730,14 @@ export default function AdminPropertyDetail() {
           <div className="bg-white rounded-xl border border-slate-200 p-5">
             <div className="flex items-center gap-2 mb-4">
               <CreditCard className="w-4 h-4 text-slate-500" />
-              <h3 className="font-medium text-slate-800 text-sm">Abonnement</h3>
+              <h3 className="font-medium text-brand-heading text-sm">Abonnement</h3>
             </div>
             {property.subscriptionType && (
               <div className="mb-4">
                 <span
                   className="inline-flex items-center gap-1.5 text-xs font-bold px-3 py-1.5 rounded-full"
                   style={{
-                    backgroundColor: `${SUBSCRIPTION_COLORS[property.subscriptionType as SubscriptionTier]}20`,
+                    backgroundColor: `color-mix(in srgb, ${SUBSCRIPTION_COLORS[property.subscriptionType as SubscriptionTier]} 13%, transparent)`,
                     color: SUBSCRIPTION_COLORS[property.subscriptionType as SubscriptionTier],
                   }}
                 >
@@ -754,7 +765,7 @@ export default function AdminPropertyDetail() {
                       className={`flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-all border ${
                         isActive ? "border-transparent cursor-default" : "border-slate-200 hover:border-slate-300 hover:bg-slate-50 cursor-pointer"
                       }`}
-                      style={isActive ? { backgroundColor: `${color}15`, borderColor: `${color}40`, color } : {}}
+                      style={isActive ? { backgroundColor: `color-mix(in srgb, ${color} 8%, transparent)`, borderColor: `color-mix(in srgb, ${color} 25%, transparent)`, color } : {}}
                     >
                       <span>{SUBSCRIPTION_LABELS[tier]}</span>
                       <span className="text-slate-400">
@@ -769,7 +780,7 @@ export default function AdminPropertyDetail() {
 
           {/* Woning Score */}
           <div className="bg-white rounded-xl border border-slate-200 p-5">
-            <h3 className="font-medium text-slate-800 text-sm mb-4">Woning Score™</h3>
+            <h3 className="font-medium text-brand-heading text-sm mb-4">Woning Score™</h3>
             <WoningScore
               grade={latestInspection?.woningGrade as any}
               totalScore={latestInspection?.totalScore}
@@ -792,15 +803,30 @@ export default function AdminPropertyDetail() {
           {/* Inspections */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-              <h2 className="font-semibold text-slate-800">Inspecties & 0-metingen</h2>
-              <button
-                onClick={() => createInspection.mutate({ propertyId, type: "nulmeting" })}
-                disabled={createInspection.isPending}
-                className="flex items-center gap-1.5 bg-[#1E3A5F] text-white px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-[#2a4f7a] disabled:opacity-60"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                {createInspection.isPending ? "Aanmaken..." : "Nieuwe 0-meting"}
-              </button>
+              <h2 className="font-semibold text-brand-heading">{getInspectionSectionLabel(inspections)}</h2>
+              <div className="flex items-center gap-2">
+                {!canStartZeroMeasurement && (
+                  <select
+                    value={followUpInspectionType}
+                    onChange={(event) => setFollowUpInspectionType(event.target.value as typeof followUpInspectionType)}
+                    className="border border-slate-200 rounded-lg px-2 py-1.5 text-xs text-slate-600 bg-white"
+                    aria-label="Type vervolginspectie"
+                  >
+                    <option value="jaarlijks">Jaarlijks</option>
+                    <option value="tussentijds">Tussentijds</option>
+                    <option value="calamiteit">Calamiteit</option>
+                  </select>
+                )}
+                <button
+                  onClick={() => createInspection.mutate({ propertyId, type: canStartZeroMeasurement ? "nulmeting" : followUpInspectionType })}
+                  disabled={createInspection.isPending}
+                  className="flex items-center gap-1.5 bg-brand-blue text-white px-3 py-1.5 rounded-full text-xs font-medium hover:bg-brand-heading disabled:opacity-60"
+                  title={canStartZeroMeasurement ? "Start de eenmalige nulmeting" : "Start de geselecteerde vervolginspectie"}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  {createInspection.isPending ? "Aanmaken..." : canStartZeroMeasurement ? "Nieuwe 0-meting" : "Nieuwe inspectie"}
+                </button>
+              </div>
             </div>
             {inspections.length === 0 ? (
               <div className="text-center py-10">
@@ -813,7 +839,7 @@ export default function AdminPropertyDetail() {
                   <a
                     key={insp.id}
                     href={`/admin/inspections/${insp.id}`}
-                    className="flex items-center gap-4 px-5 py-3.5 hover:bg-slate-50 transition-colors group"
+                    className="flex items-center gap-4 px-5 py-3.5 hover:bg-slate-50 transition-colors group rounded-full"
                   >
                     <div className="w-9 h-9 bg-slate-100 rounded-lg flex items-center justify-center flex-shrink-0">
                       <ClipboardCheck className="w-4 h-4 text-slate-500" />
@@ -850,7 +876,7 @@ export default function AdminPropertyDetail() {
           {/* Maintenance issues */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="flex items-center justify-between px-5 py-4 border-b border-slate-100">
-              <h2 className="font-semibold text-slate-800">
+              <h2 className="font-semibold text-brand-heading">
                 Onderhoudspunten
                 {issues.filter((i) => i.status !== "afgerond").length > 0 && (
                   <span className="ml-2 text-xs bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full">
@@ -860,7 +886,7 @@ export default function AdminPropertyDetail() {
               </h2>
               <button
                 onClick={() => setShowIssueModal(true)}
-                className="flex items-center gap-1.5 border border-slate-200 text-slate-600 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-slate-50"
+                className="flex items-center gap-1.5 border border-slate-200 text-slate-600 px-3 py-1.5 rounded-full text-xs font-medium hover:bg-slate-50"
               >
                 <Plus className="w-3.5 h-3.5" />
                 Toevoegen
@@ -878,7 +904,7 @@ export default function AdminPropertyDetail() {
                   const sCfg = statusConfig[issue.status];
                   const SIcon = sCfg.icon;
                   return (
-                    <div key={issue.id} className="px-5 py-3.5 flex items-start gap-3">
+                    <div key={issue.id} className="px-5 py-3.5 flex flex-col sm:flex-row items-start gap-3">
                       <SIcon className={`w-4 h-4 mt-0.5 flex-shrink-0 ${sCfg.color}`} />
                       <div className="flex-1 min-w-0">
                         <p className="text-sm font-medium text-slate-800">{issue.title}</p>
@@ -904,8 +930,46 @@ export default function AdminPropertyDetail() {
                         <option value="open">Open</option>
                         <option value="in_behandeling">In behandeling</option>
                         <option value="gepland">Gepland</option>
+                        <option value="uitgevoerd">Uitgevoerd</option>
                         <option value="afgerond">Afgerond</option>
                       </select>
+                      {(issue.status === "in_behandeling" || issue.status === "gepland" || issue.status === "uitgevoerd" || issue.status === "afgerond") && (
+                        <div className="mt-3 rounded-lg bg-slate-50 p-3 space-y-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <label className="text-xs text-slate-500">
+                              Geplande datum
+                              <input
+                                type="date"
+                                value={issue.dueDate ? new Date(issue.dueDate).toISOString().slice(0, 10) : ""}
+                                onChange={(e) => updateIssue.mutate({ id: issue.id, dueDate: e.target.value ? new Date(`${e.target.value}T12:00:00.000Z`) : null })}
+                                className="mt-1 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                              />
+                            </label>
+                            {(issue.status === "gepland" || issue.status === "uitgevoerd" || issue.status === "afgerond") && (
+                              <label className="text-xs text-slate-500">
+                                Uitvoerdatum
+                                <input
+                                  type="date"
+                                  value={issue.executedAt ? new Date(issue.executedAt).toISOString().slice(0, 10) : ""}
+                                  onChange={(e) => updateIssue.mutate({ id: issue.id, executedAt: e.target.value ? new Date(`${e.target.value}T12:00:00.000Z`) : null })}
+                                  className="mt-1 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                                />
+                              </label>
+                            )}
+                          </div>
+                          {(issue.status === "uitgevoerd" || issue.status === "afgerond") && (
+                            <label className="block text-xs text-slate-500">
+                              Afrondbewijs
+                              <textarea
+                                defaultValue={issue.completionEvidence || ""}
+                                onBlur={(e) => updateIssue.mutate({ id: issue.id, completionEvidence: e.target.value.trim() || null })}
+                                placeholder="Bijvoorbeeld: factuur, foto of uitvoerdersrapport geregistreerd"
+                                className="mt-1 min-h-16 w-full rounded border border-slate-200 bg-white px-2 py-1.5 text-xs"
+                              />
+                            </label>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -917,13 +981,13 @@ export default function AdminPropertyDetail() {
           {planning.length > 0 && (
             <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100">
-                <h2 className="font-semibold text-slate-800">Toekomstig onderhoud</h2>
+                <h2 className="font-semibold text-brand-heading">Toekomstig onderhoud</h2>
               </div>
               <div className="divide-y divide-slate-50">
                 {planning.map((p) => (
                   <div key={p.id} className="px-5 py-3.5 flex items-center gap-3">
                     <div className="w-10 text-center">
-                      <span className="text-sm font-bold text-[#1E3A5F]">{p.plannedYear || "?"}</span>
+                      <span className="text-sm font-bold text-brand-blue">{p.plannedYear || "?"}</span>
                     </div>
                     <div className="flex-1">
                       <p className="text-sm font-medium text-slate-800">{p.title}</p>
@@ -943,7 +1007,7 @@ export default function AdminPropertyDetail() {
           {/* Documents */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-100">
-              <h2 className="font-semibold text-slate-800">Documenten</h2>
+              <h2 className="font-semibold text-brand-heading">Documenten</h2>
             </div>
             <div className="p-5">
               <DocumentsPanel propertyId={propertyId} isAdmin={true} />
@@ -967,8 +1031,8 @@ export default function AdminPropertyDetail() {
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
             <div className="flex items-center justify-between p-6 border-b border-slate-100">
-              <h2 className="text-lg font-semibold text-slate-800">Onderhoudspunt toevoegen</h2>
-              <button onClick={() => setShowIssueModal(false)} className="text-slate-400 hover:text-slate-600">
+              <h2 className="text-lg font-semibold text-brand-heading">Onderhoudspunt toevoegen</h2>
+              <button onClick={() => setShowIssueModal(false)} className="text-slate-400 hover:text-slate-600 rounded-full">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -994,7 +1058,7 @@ export default function AdminPropertyDetail() {
                   required
                   value={issueForm.title}
                   onChange={(e) => setIssueForm({ ...issueForm, title: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                 />
               </div>
               <div>
@@ -1003,7 +1067,7 @@ export default function AdminPropertyDetail() {
                   rows={2}
                   value={issueForm.description}
                   onChange={(e) => setIssueForm({ ...issueForm, description: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20 resize-none"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20 resize-none"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -1014,7 +1078,7 @@ export default function AdminPropertyDetail() {
                     placeholder="bijv. Dak, CV, Elektra"
                     value={issueForm.category}
                     onChange={(e) => setIssueForm({ ...issueForm, category: e.target.value })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   />
                 </div>
                 <div>
@@ -1022,7 +1086,7 @@ export default function AdminPropertyDetail() {
                   <select
                     value={issueForm.priority}
                     onChange={(e) => setIssueForm({ ...issueForm, priority: e.target.value as any })}
-                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                    className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                   >
                     <option value="laag">Laag</option>
                     <option value="normaal">Normaal</option>
@@ -1038,21 +1102,21 @@ export default function AdminPropertyDetail() {
                   min="0"
                   value={issueForm.estimatedCost}
                   onChange={(e) => setIssueForm({ ...issueForm, estimatedCost: e.target.value })}
-                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F]/20"
+                  className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue/20"
                 />
               </div>
               <div className="flex gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowIssueModal(false)}
-                  className="flex-1 py-2.5 border border-slate-200 rounded-lg text-sm font-medium text-slate-600 hover:bg-slate-50"
+                  className="flex-1 py-2.5 border border-slate-200 rounded-full text-sm font-medium text-slate-600 hover:bg-slate-50"
                 >
                   Annuleren
                 </button>
                 <button
                   type="submit"
                   disabled={createIssue.isPending}
-                  className="flex-1 py-2.5 bg-[#1E3A5F] text-white rounded-lg text-sm font-medium hover:bg-[#2a4f7a] disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue text-white rounded-full text-sm font-medium hover:bg-brand-heading disabled:opacity-60"
                 >
                   {createIssue.isPending ? "Opslaan..." : "Toevoegen"}
                 </button>

@@ -3,14 +3,35 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* 
-  MijnComfortabel — Premium Vastgoed Portaal
-  Design: Calm Authority — Dutch Real Estate
-  Primary: Deep Navy #1E3A5F | Background: Pure White | Accent: Bright Blue #2563EB
-  Typography: Playfair Display (display) + Source Sans Pro (body)
-*/
+/* Comfortabel huisstijl, 3 december 2026. Logo retains its original colors.
+   Web alternatives from the supplied guide, self-hosted under SIL OFL 1.1. */
+@font-face {
+  font-family: "Elms Sans";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/brand/fonts/elms-sans-latin-variable.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Red Hat Display";
+  font-style: normal;
+  font-weight: 300 900;
+  font-display: swap;
+  src: url("/brand/fonts/red-hat-display-latin-variable.woff2") format("woff2");
+}
 
 @theme inline {
+  --font-sans: "Red Hat Display", system-ui, sans-serif;
+  --font-display: "Elms Sans", system-ui, sans-serif;
+  --font-serif: "Elms Sans", system-ui, sans-serif;
+  --color-brand-blue: #417D9F;
+  --color-brand-heading: #2C6D93;
+  --color-brand-deep: #286181;
+  --color-brand-light: #B8CEDB;
+  --color-brand-cream: #FAF9F7;
+  --color-brand-text: #1F2C36;
+  --color-brand-ink: #1F3D52;
+  --color-brand-hover: #2D5773;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
@@ -57,30 +78,31 @@
 }
 
 :root {
-  --radius: 0.5rem;
+  --radius: 1rem;
+  --radius-card: 1.25rem;
+  --radius-button: 9999px;
   
-  /* Navy primary */
-  --primary: oklch(0.275 0.072 250.079);
-  --primary-foreground: oklch(0.985 0 0);
+  --primary: #417D9F;
+  --primary-foreground: #FFFFFF;
   
-  /* Light theme */
-  --background: oklch(1 0 0);
-  --foreground: oklch(0.2 0.015 250);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.015 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.015 250);
-  --secondary: oklch(0.97 0.003 250);
-  --secondary-foreground: oklch(0.35 0.03 250);
-  --muted: oklch(0.965 0.003 250);
-  --muted-foreground: oklch(0.55 0.02 250);
-  --accent: oklch(0.546 0.245 262.881);
-  --accent-foreground: oklch(0.985 0 0);
+  /* Light theme; keep semantic status and chart colors separate. */
+  --background: #FAF9F7;
+  --foreground: #1F2C36;
+  --card: #FFFFFF;
+  --card-foreground: #1F2C36;
+  --popover: #FFFFFF;
+  --popover-foreground: #1F2C36;
+  --secondary: #B8CEDB;
+  --secondary-foreground: #1F2C36;
+  --muted: #F1F4F5;
+  --muted-foreground: #52636E;
+  --accent: #B8CEDB;
+  --accent-foreground: #1F2C36;
   --destructive: oklch(0.577 0.245 27.325);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.91 0.005 250);
-  --input: oklch(0.91 0.005 250);
-  --ring: oklch(0.546 0.245 262.881);
+  --border: #D5E0E6;
+  --input: #B8CEDB;
+  --ring: #286181;
   
   /* Charts */
   --chart-1: oklch(0.546 0.245 262.881);
@@ -89,15 +111,15 @@
   --chart-4: oklch(0.577 0.245 27.325);
   --chart-5: oklch(0.637 0.014 261.338);
   
-  /* Sidebar — deep navy */
-  --sidebar: oklch(0.22 0.055 250.079);
-  --sidebar-foreground: oklch(0.92 0.008 250);
-  --sidebar-primary: oklch(0.546 0.245 262.881);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.3 0.06 250);
-  --sidebar-accent-foreground: oklch(0.985 0 0);
-  --sidebar-border: oklch(0.32 0.04 250);
-  --sidebar-ring: oklch(0.546 0.245 262.881);
+  /* Blue admin sidebar; original logo uses a light plate. */
+  --sidebar: #286181;
+  --sidebar-foreground: #FFFFFF;
+  --sidebar-primary: #B8CEDB;
+  --sidebar-primary-foreground: #1F2C36;
+  --sidebar-accent: #417D9F;
+  --sidebar-accent-foreground: #FFFFFF;
+  --sidebar-border: #417D9F;
+  --sidebar-ring: #B8CEDB;
 }
 
 @layer base {
@@ -106,10 +128,17 @@
   }
   body {
     @apply bg-background text-foreground;
-    font-family: 'Source Sans 3', 'Source Sans Pro', system-ui, sans-serif;
+    font-family: var(--font-sans);
   }
   h1, h2, h3, .display-font {
-    font-family: 'Playfair Display', Georgia, serif;
+    font-family: var(--font-display);
+  }
+  h1, h2, h3 {
+    color: var(--color-brand-heading);
+  }
+  button:focus-visible, a:focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 3px;
   }
   button:not(:disabled),
   [role="button"]:not([aria-disabled="true"]),
@@ -125,6 +154,10 @@
 }
 
 @layer components {
+  .brand-panel :is(h1, h2, h3) {
+    color: inherit;
+  }
+
   .container {
     width: 100%;
     margin-left: auto;
@@ -165,7 +198,7 @@
     transition: box-shadow 180ms cubic-bezier(0.23, 1, 0.32, 1), transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
   }
   .card-hover:hover {
-    box-shadow: 0 8px 32px -8px rgba(30, 58, 95, 0.15);
+    box-shadow: 0 8px 32px -8px rgba(65, 125, 159, 0.15);
     transform: translateY(-2px);
   }
   
@@ -181,13 +214,13 @@
     transform: translateY(-50%);
     width: 3px;
     height: 60%;
-    background: #3B82F6;
+    background: var(--color-brand-blue);
     border-radius: 0 2px 2px 0;
   }
   
   /* Section number decoration */
   .section-number {
-    font-family: 'Playfair Display', serif;
+    font-family: var(--font-display);
     font-size: 5rem;
     font-weight: 700;
     color: oklch(0.91 0.005 250);
@@ -261,4 +294,19 @@
     .table-mobile-stack tr { display: table-row; border: none; border-radius: 0; margin-bottom: 0; padding: 0; background: transparent; }
     .table-mobile-stack td { display: table-cell; padding: 0.75rem 1rem; }
     .table-mobile-stack td::before { display: none; }
+  }
+
+  @media (max-width: 639px) {
+    body:has(nav.safe-area-inset-bottom) .services-shortcut {
+      bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .animate-enter, .stagger > *, .progress-fill {
+      animation: none;
+    }
+    .card-hover:hover {
+      transform: none;
+    }
   }

@@ -14,6 +14,7 @@ import { VitePWA } from "vite-plugin-pwa";
 
 const PROJECT_ROOT = import.meta.dirname;
 const LOG_DIR = path.join(PROJECT_ROOT, ".manus-logs");
+const isEmbeddedServer = process.env.MANUS_EMBEDDED_SERVER === "1";
 const MAX_LOG_SIZE_BYTES = 1 * 1024 * 1024; // 1MB per log file
 const TRIM_TARGET_BYTES = Math.floor(MAX_LOG_SIZE_BYTES * 0.6); // Trim to 60% to avoid constant re-trimming
 
@@ -80,7 +81,7 @@ function vitePluginManusDebugCollector(): Plugin {
     name: "manus-debug-collector",
 
     transformIndexHtml(html) {
-      if (process.env.NODE_ENV === "production") {
+      if (process.env.NODE_ENV === "production" || process.env.QUICK_ACTIVATE_PREVIEW === "true") {
         return html;
       }
       return {
@@ -99,7 +100,8 @@ function vitePluginManusDebugCollector(): Plugin {
     },
 
     configureServer(server: ViteDevServer) {
-      // POST /__manus__/logs: Browser sends logs (written directly to files)
+      if (process.env.QUICK_ACTIVATE_PREVIEW === "true") return;
+      // POST /__manus__/logs: Browser sends logs, written directly to files
       server.middlewares.use("/__manus__/logs", (req, res, next) => {
         if (req.method !== "POST") {
           return next();
@@ -218,31 +220,43 @@ const plugins = [
       name: "MijnComfortabel",
       short_name: "MijnComfortabel",
       description: "Grip op uw woning. Rust in uw hoofd.",
-      theme_color: "#1a2744",
-      background_color: "#1a2744",
+      theme_color: "#FAF9F7",
+      background_color: "#FAF9F7",
       display: "standalone",
       orientation: "portrait",
       scope: "/",
       start_url: "/",
       lang: "nl",
+      // Navigation only: the existing assisted session and staff guards still apply.
+      shortcuts: [
+        {
+          name: "Begeleid activeren",
+          short_name: "Activeren",
+          description: "Open begeleide activatie. Inloggen als medewerker is vereist.",
+          url: "/activeer/begeleid",
+          icons: [{ src: "/icons/comfortabel-logo-192-v2.png", sizes: "192x192", type: "image/png" }],
+        },
+      ],
       icons: [
-        { src: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-        { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-        { src: "/icons/icon-512.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
+        { src: "/icons/comfortabel-logo-192-v2.png", sizes: "192x192", type: "image/png" },
+        { src: "/icons/comfortabel-logo-512-v2.png", sizes: "512x512", type: "image/png" },
+        { src: "/icons/comfortabel-logo-512-v2.png", sizes: "512x512", type: "image/png", purpose: "any maskable" },
       ],
     },
     workbox: {
       globPatterns: ["**/*.{js,css,html,ico,png,svg,woff2}"],
-      runtimeCaching: [
-        {
-          urlPattern: /^\/api\//,
-          handler: "NetworkFirst",
-          options: {
-            cacheName: "api-cache",
-            expiration: { maxEntries: 50, maxAgeSeconds: 300 },
-          },
-        },
-      ],
+      // API responses can contain private resident data: never cache them or
+      // serve the precached app shell for an API navigation (also when offline).
+      navigateFallbackDenylist: [/^\/api(?:\/|$)/],
+      // Workbox supports these six methods. Unhandled methods (e.g. OPTIONS)
+      // pass through to the network without a service-worker cache strategy.
+      runtimeCaching: (["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"] as const).map(method => ({
+        // Workbox receives a full URL; match its pathname, not a relative URL regex.
+        urlPattern: ({ url }) => url.pathname === "/api" || url.pathname.startsWith("/api/"),
+        handler: "NetworkOnly" as const,
+        method,
+        options: { fetchOptions: { cache: "no-store" } },
+      })),
     },
     devOptions: { enabled: false },
   }),
@@ -267,18 +281,22 @@ export default defineConfig({
     port: 5173,
     strictPort: false,
     host: true,
-    proxy: {
-      "/api": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
-        secure: false,
-      },
-      "/manus-storage": {
-        target: "http://localhost:3001",
-        changeOrigin: true,
-        secure: false,
-      },
-    },
+    ...(isEmbeddedServer
+      ? {}
+      : {
+          proxy: {
+            "/api": {
+              target: "http://localhost:3001",
+              changeOrigin: true,
+              secure: false,
+            },
+            "/manus-storage": {
+              target: "http://localhost:3001",
+              changeOrigin: true,
+              secure: false,
+            },
+          },
+        }),
     allowedHosts: [
       ".manuspre.computer",
       ".manus.computer",

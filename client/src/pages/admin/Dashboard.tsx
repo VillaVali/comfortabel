@@ -1,7 +1,8 @@
+import { SUBSCRIPTION_DISPLAY_COLORS as SUBSCRIPTION_COLORS } from "@/lib/brand";
 import AdminLayout from "../../components/AdminLayout";
 import { trpc } from "../../lib/trpc";
 import { Users, Home, ClipboardCheck, ArrowRight, Plus, TrendingUp } from "lucide-react";
-import { SUBSCRIPTION_LABELS, SUBSCRIPTION_COLORS, type SubscriptionTier } from "@shared/const";
+import { SUBSCRIPTION_LABELS, type SubscriptionTier } from "@shared/const";
 
 // Inline subscription stats component
 function SubscriptionStats({ properties }: { properties: Array<{ subscriptionType: string | null; subscriptionActive: boolean }> }) {
@@ -25,7 +26,7 @@ function SubscriptionStats({ properties }: { properties: Array<{ subscriptionTyp
           <p className="text-xs text-slate-500">Actieve woningen</p>
         </div>
         <div>
-          <p className="text-2xl font-bold text-[#C9A84C]">€{mrr.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
+          <p className="text-2xl font-bold text-brand-heading">€{mrr.toLocaleString("nl-NL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</p>
           <p className="text-xs text-slate-500">Geschatte MRR</p>
         </div>
       </div>
@@ -88,7 +89,7 @@ export default function AdminDashboard() {
           <a
             key={s.label}
             href={s.href}
-            className="bg-white rounded-xl border border-slate-200 p-5 hover:shadow-md transition-all group"
+            className="bg-white rounded-[20px] border border-slate-200 p-5 hover:shadow-md transition-all group"
           >
             <div className="flex items-center justify-between mb-3">
               <div className={`w-10 h-10 ${s.bg} rounded-xl flex items-center justify-center`}>
@@ -105,8 +106,8 @@ export default function AdminDashboard() {
       {/* Subscription stats */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 mb-8">
         <div className="flex items-center gap-2 mb-4">
-          <TrendingUp className="w-4 h-4 text-[#C9A84C]" />
-          <h2 className="font-semibold text-slate-800">Abonnementen overzicht</h2>
+          <TrendingUp className="w-4 h-4 text-brand-heading" />
+          <h2 className="font-semibold text-brand-heading">Abonnementen overzicht</h2>
         </div>
         <SubscriptionStats properties={properties} />
       </div>
@@ -114,43 +115,43 @@ export default function AdminDashboard() {
       {/* Quick actions */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 mb-8">
         <div className="bg-white rounded-xl border border-slate-200 p-5">
-          <h2 className="font-semibold text-slate-800 mb-4">Snelle acties</h2>
+          <h2 className="font-semibold text-brand-heading mb-4">Snelle acties</h2>
           <div className="space-y-2">
             <a
               href="/admin/customers"
-              className="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-50 transition-colors group"
+              className="flex items-center gap-3 p-3 rounded-full hover:bg-slate-50 transition-colors group"
             >
-              <div className="w-8 h-8 bg-[#1E3A5F]/10 rounded-lg flex items-center justify-center">
-                <Plus className="w-4 h-4 text-[#1E3A5F]" />
+              <div className="w-8 h-8 bg-brand-blue/10 rounded-lg flex items-center justify-center">
+                <Plus className="w-4 h-4 text-brand-blue" />
               </div>
-              <span className="text-sm font-medium text-slate-700 group-hover:text-[#1E3A5F]">
+              <span className="text-sm font-medium text-slate-700 group-hover:text-brand-blue">
                 Nieuwe klant toevoegen
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-[#1E3A5F]" />
+              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-brand-blue" />
             </a>
             <a
               href="/admin/properties"
-              className="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-50 transition-colors group"
+              className="flex items-center gap-3 p-3 rounded-full hover:bg-slate-50 transition-colors group"
             >
-              <div className="w-8 h-8 bg-[#1E3A5F]/10 rounded-lg flex items-center justify-center">
-                <Home className="w-4 h-4 text-[#1E3A5F]" />
+              <div className="w-8 h-8 bg-brand-blue/10 rounded-lg flex items-center justify-center">
+                <Home className="w-4 h-4 text-brand-blue" />
               </div>
-              <span className="text-sm font-medium text-slate-700 group-hover:text-[#1E3A5F]">
+              <span className="text-sm font-medium text-slate-700 group-hover:text-brand-blue">
                 Woning toevoegen
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-[#1E3A5F]" />
+              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-brand-blue" />
             </a>
             <a
               href="/admin/properties"
-              className="flex items-center gap-3 p-3 rounded-lg hover:bg-slate-50 transition-colors group"
+              className="flex items-center gap-3 p-3 rounded-full hover:bg-slate-50 transition-colors group"
             >
-              <div className="w-8 h-8 bg-[#1E3A5F]/10 rounded-lg flex items-center justify-center">
-                <ClipboardCheck className="w-4 h-4 text-[#1E3A5F]" />
+              <div className="w-8 h-8 bg-brand-blue/10 rounded-lg flex items-center justify-center">
+                <ClipboardCheck className="w-4 h-4 text-brand-blue" />
               </div>
-              <span className="text-sm font-medium text-slate-700 group-hover:text-[#1E3A5F]">
+              <span className="text-sm font-medium text-slate-700 group-hover:text-brand-blue">
                 0-meting starten
               </span>
-              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-[#1E3A5F]" />
+              <ArrowRight className="w-3.5 h-3.5 text-slate-300 ml-auto group-hover:text-brand-blue" />
             </a>
           </div>
         </div>
@@ -158,8 +159,8 @@ export default function AdminDashboard() {
         {/* Recent customers */}
         <div className="bg-white rounded-xl border border-slate-200 p-5">
           <div className="flex items-center justify-between mb-4">
-            <h2 className="font-semibold text-slate-800">Recente klanten</h2>
-            <a href="/admin/customers" className="text-xs text-[#1E3A5F] hover:underline">
+            <h2 className="font-semibold text-brand-heading">Recente klanten</h2>
+            <a href="/admin/customers" className="text-xs text-brand-blue hover:underline">
               Alle klanten
             </a>
           </div>
@@ -167,7 +168,7 @@ export default function AdminDashboard() {
             <div className="text-center py-6">
               <Users className="w-8 h-8 text-slate-200 mx-auto mb-2" />
               <p className="text-sm text-slate-400">Nog geen klanten</p>
-              <a href="/admin/customers" className="text-xs text-[#1E3A5F] hover:underline mt-1 inline-block">
+              <a href="/admin/customers" className="text-xs text-brand-blue hover:underline mt-1 inline-block">
                 Eerste klant toevoegen →
               </a>
             </div>
@@ -177,9 +178,9 @@ export default function AdminDashboard() {
                 <a
                   key={c.id}
                   href={`/admin/customers/${c.id}`}
-                  className="flex items-center gap-3 p-2 rounded-lg hover:bg-slate-50 transition-colors"
+                  className="flex items-center gap-3 p-2 rounded-full hover:bg-slate-50 transition-colors"
                 >
-                  <div className="w-8 h-8 rounded-full bg-[#1E3A5F] flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
+                  <div className="brand-panel w-8 h-8 rounded-full bg-brand-blue flex items-center justify-center text-white text-xs font-bold flex-shrink-0">
                     {(c.firstName || c.companyName || "?").charAt(0).toUpperCase()}
                   </div>
                   <div className="flex-1 min-w-0">

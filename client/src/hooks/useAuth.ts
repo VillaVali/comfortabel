@@ -62,13 +62,19 @@ export function useAuth() {
   );
 
   const register = useCallback(
-    async (name: string, email: string, password: string, inviteToken?: string): Promise<{ error?: string }> => {
+    async (
+      name: string,
+      email: string,
+      password: string,
+      inviteToken?: string,
+      consent?: { termsAccepted: boolean; privacyVersion: string; termsVersion: string; marketingOptIn: boolean },
+    ): Promise<{ error?: string; verificationRequired?: boolean }> => {
       try {
         const res = await fetch("/api/auth/register", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           credentials: "include",
-          body: JSON.stringify({ name, email, password, inviteToken }),
+          body: JSON.stringify({ name, email, password, inviteToken, ...consent }),
         });
         const data = await res.json();
         if (!res.ok) {

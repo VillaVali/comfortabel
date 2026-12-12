@@ -2,7 +2,6 @@ import { useState } from "react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Mail, ArrowLeft, CheckCircle, Home } from "lucide-react";
@@ -12,8 +11,6 @@ export default function ForgotPassword() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
-  const [resetUrl, setResetUrl] = useState<string | null>(null);
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
@@ -31,8 +28,6 @@ export default function ForgotPassword() {
         setError(data.error || "Verzoek mislukt");
       } else {
         setSuccess(true);
-        // In development mode, the server returns the reset URL directly
-        if (data.resetUrl) setResetUrl(data.resetUrl);
       }
     } catch {
       setError("Verbindingsfout. Probeer het opnieuw.");
@@ -42,28 +37,27 @@ export default function ForgotPassword() {
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-slate-50 to-stone-100 flex items-center justify-center p-4">
+    <div className="min-h-screen bg-brand-cream flex items-center justify-center p-4">
       <div className="w-full max-w-md space-y-6">
         {/* Logo */}
         <div className="text-center">
           <Link href="/">
             <div className="inline-flex items-center gap-2 text-stone-800 hover:text-stone-600 transition-colors">
-              <Home className="w-5 h-5" />
-              <span className="font-semibold text-lg">MijnComfortabel™</span>
+              <img src="/manus-storage/comfortabel-logo_8c90d4c3.png" alt="Comfortabel — zorgeloos wonen" className="h-10 w-auto max-w-[150px] object-contain sm:h-12 sm:max-w-[180px]" />
             </div>
           </Link>
         </div>
 
         <Card className="shadow-lg border-0">
           <CardHeader className="space-y-1 pb-4">
-            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-amber-100 mx-auto mb-2">
-              <Mail className="w-6 h-6 text-amber-600" />
+            <div className="flex items-center justify-center w-12 h-12 rounded-full bg-brand-light/30 mx-auto mb-2">
+              <Mail className="w-6 h-6 text-brand-heading" />
             </div>
             <CardTitle className="text-2xl font-bold text-center text-stone-800">
               Wachtwoord vergeten
             </CardTitle>
             <CardDescription className="text-center text-stone-500">
-              Voer uw e-mailadres in en wij sturen u een resetlink
+              Voer uw e-mailadres in om een resetlink aan te vragen
             </CardDescription>
           </CardHeader>
 
@@ -74,29 +68,13 @@ export default function ForgotPassword() {
                   <CheckCircle className="w-12 h-12 text-green-500" />
                   <p className="text-center text-stone-700 font-medium">Verzoek ontvangen</p>
                   <p className="text-center text-stone-500 text-sm">
-                    Als dit e-mailadres bij ons bekend is, wordt een resetlink aangemaakt.
-                    Neem contact op met de beheerder via{" "}
-                    <a href="mailto:info@villavali.nl" className="text-amber-600 hover:underline">
-                      info@villavali.nl
-                    </a>{" "}
-                    om de link te ontvangen.
+                    Als dit e-mailadres bij ons bekend is, wordt een resetlink aangemaakt. Gebruik bij vragen het bestaande contactkanaal met de beheerder.
                   </p>
                 </div>
 
-                {/* Development helper: show reset URL directly */}
-                {resetUrl && (
-                  <Alert className="bg-amber-50 border-amber-200">
-                    <AlertDescription className="text-xs break-all">
-                      <strong>Demo-modus resetlink:</strong>{" "}
-                      <a href={resetUrl} className="text-amber-700 hover:underline">
-                        {resetUrl}
-                      </a>
-                    </AlertDescription>
-                  </Alert>
-                )}
 
                 <Link href="/login">
-                  <Button variant="outline" className="w-full">
+                  <Button variant="outline" className="w-full rounded-full">
                     <ArrowLeft className="w-4 h-4 mr-2" />
                     Terug naar inloggen
                   </Button>
@@ -105,28 +83,30 @@ export default function ForgotPassword() {
             ) : (
               <form onSubmit={handleSubmit} className="space-y-4">
                 {error && (
-                  <Alert variant="destructive">
+                  <Alert id="forgot-password-error" role="alert" variant="destructive">
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
 
                 <div className="space-y-2">
-                  <Label htmlFor="email" className="text-stone-700">E-mailadres</Label>
+                  <label htmlFor="email" className="text-sm font-medium text-stone-700">E-mailadres</label>
                   <Input
                     id="email"
                     type="email"
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? "forgot-password-error" : undefined}
                     placeholder="uw@emailadres.nl"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
                     autoComplete="email"
-                    className="border-stone-200 focus:border-amber-400"
+                    className="border-stone-200 focus:border-brand-deep"
                   />
                 </div>
 
                 <Button
                   type="submit"
-                  className="w-full bg-amber-500 hover:bg-amber-600 text-white font-semibold"
+                  className="w-full bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full"
                   disabled={loading}
                 >
                   {loading ? "Bezig..." : "Resetlink aanvragen"}

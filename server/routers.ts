@@ -19,8 +19,15 @@ import {
   changeRequests,
   userProfile,
   zeroMeasurementRequests,
+  serviceRequests,
+  privacyRequests,
+  paymentCheckoutRequests,
+  subscriptions,
+  subscriptionAuditEvents,
+  founding100Leads,
 } from "../drizzle/schema";
-import { sendInvitationEmail } from "./email";
+import { sendInvitationEmail, sendPortalAccessEmail } from "./email";
+import { toClientInspection } from "../shared/inspectionVisibility";
 import { notifyOwner } from "./_core/notification";
 import { eq, desc, and, asc, inArray } from "drizzle-orm";
 import {
@@ -34,8 +41,76 @@ import {
   type AccountRole,
 } from "./lib/passport";
 import { canUserAccessProperty, getMembership, assertPropertyAccess } from "./lib/membership";
-import { writeAudit, clientIp } from "./lib/audit";
+import { createOrClaimPassport } from "./passportCreateOrClaim";
+import { retryQuickActivateTransaction } from "./quickActivateService";
+import { projectAcquisitionMilestones } from "./acquisitionLifecycle";
+import { writeAudit, writeCriticalAudit, clientIp } from "./lib/audit";
+import { validateMaintenanceLifecycle, type MaintenanceStatus } from "../shared/maintenanceLifecycle";
 import { syncNewProperty, syncPropertyDataPoints } from "./lib/datapoints";
+import { ACTIVE_SERVICE_REQUEST_STATUSES, canRequestHelpForIssue, normalizeServiceRequestNote } from "../shared/serviceRequestRules";
+import { invoercentrumRouter } from "./invoercentrum";
+import { inspectionWorkflowRouter } from "./inspectionWorkflowRouter";
+import { guardLegacyInspectionRoute, filterLegacyInspectionRows } from "./inspectionWorkflow";
+import { scoreReportRouter } from "./scoreReportRouter";
+import {
+  assertFutureEntityTransitionDisabled,
+  ensureLegalDraftRegistry,
+  legalRegistryStatus,
+} from "./legalRegistry";
+import { assertCapabilityOpen, isLimitedReleaseActiveFor, ReleaseGateError } from "./featureGates";
+import { getCreditSummary, listCreditHistory } from "./credits";
+import { adminFeatureUpdateInput, adminUserFeatureInput, getAdminOverview, setGlobalFeature, setUserFeature } from "./adminControl";
+import { accountErasureDryRun, executeAccountErasure, executeStandaloneCustomerErasure } from "./accountErasure";
+import { cancelMoneybirdProviderSubscription, createMoneybirdCheckoutRequest, linkMoneybirdSubscription, moneybirdPilotReady, resolveMoneybirdCheckoutCustomer, verifyMoneybirdNativeCheckout } from "./moneybird";
+import { getMoneybirdContactStatus, moneybirdContactProvisioningEnabled, processMoneybirdContact } from "./moneybirdContacts";
+import { decideServiceArea, serviceAreaUserMessage } from "../shared/serviceArea";
+import {
+  availabilityTransition,
+  capacityReviewTransition,
+  paymentRequestTransition,
+  schedulingTransition,
+  ZeroMeasurementWorkflowError,
+} from "./zeroMeasurementWorkflow";
+import { canRequestSubscriptionCancellation, cancellationCorrelationKey, cancellationProviderActionRequired } from "./subscriptionCancellation";
+import {
+  bindWoningPaspoortAcceptanceIdentity,
+  isWoningPaspoortAcceptanceActive,
+  isWoningPaspoortAcceptanceRecipient,
+  reserveWoningPaspoortAcceptanceAction,
+  releaseWoningPaspoortAcceptanceReservation,
+  WONINGPASPOORT_ACCEPTANCE_TOKEN_MS,
+} from "./woningPaspoortAcceptance";
+
+/**
+ * Single activation boundary for every route that can give a customer login
+ * access to a customer record or property. Without a customer e-mail scope the
+ * closed gate can never be passed; with one, only the active limited synthetic
+ * test release (VV7-LR-02) can match.
+ */
+function assertCustomerActivationOpen(customerEmail?: string | null): void {
+  try {
+    assertCapabilityOpen(
+      "customer_activation",
+      customerEmail ? { capability: "customer_activation", customerEmail } : undefined,
+    );
+  } catch (error) {
+    const message = error instanceof ReleaseGateError ? error.message : "Klantactivatie is tijdelijk niet beschikbaar.";
+    throw new TRPCError({ code: "PRECONDITION_FAILED", message });
+  }
+}
+import {
+  PRIVACY_REQUEST_KINDS,
+  adminTransitionPrivacyRequest,
+  createPrivacyRequest,
+  exportMyPrivacyData,
+  listMyPrivacyRequests,
+  listRetentionCandidates,
+} from "./privacy";
+import { getProfileBDemoJourney } from "./profileBDemo";
+import { revertHistoricalImportRun, runHistoricalImport } from "./historicalImport";
+
+import { billingV2Enabled } from "./billingPolicy";
+import { billingAccountReady, requestBillingCancellation, executeBillingCancellation, approveBillingRecovery, runBillingBatch, projectBillingProperties, isBillingSubscription } from "./billingIntegration";
 
 const t = initTRPC.context<TrpcContext>().create({ transformer: superjson });
 
@@ -67,6 +142,52 @@ const managerProcedure = protectedProcedure.use(({ ctx, next }) => {
 // Field category classification lives in ./lib/passport (single source of truth,
 // shared with unit tests). Use fieldCategory(field) below.
 
+/**
+ * Returns the passport IDs a customer account may see in list projections.
+ *
+ * propertyMembers is the authoritative access model. The legacy customer link
+ * is retained only for properties with no membership row at all, so a pending
+ * or revoked membership can never fall back to legacy access.
+ */
+async function visiblePropertyIdsForUser(
+  db: NonNullable<Awaited<ReturnType<typeof getDb>>>,
+  userId: number,
+): Promise<number[]> {
+  const membershipRows = await db
+    .select({
+      propertyId: propertyMembers.propertyId,
+      role: propertyMembers.role,
+      status: propertyMembers.status,
+    })
+    .from(propertyMembers)
+    .where(eq(propertyMembers.userId, userId));
+
+  const propertyIdsWithMembership = new Set(membershipRows.map((row) => row.propertyId));
+  const visible = new Set(
+    membershipRows
+      .filter((row) => row.status === "active" && row.role !== "pending_applicant")
+      .map((row) => row.propertyId),
+  );
+
+  // Compatibility bridge: only a customer with no membership row for a
+  // property can receive its legacy customerId-based visibility.
+  const legacyCustomers = await db
+    .select({ id: customers.id })
+    .from(customers)
+    .where(eq(customers.userId, userId));
+  for (const customer of legacyCustomers) {
+    const legacyProperties = await db
+      .select({ id: properties.id })
+      .from(properties)
+      .where(eq(properties.customerId, customer.id));
+    for (const property of legacyProperties) {
+      if (!propertyIdsWithMembership.has(property.id)) visible.add(property.id);
+    }
+  }
+
+  return Array.from(visible);
+}
+
 // ─── Auth router ──────────────────────────────────────────────────────────────
 
 const authRouter = t.router({
@@ -81,6 +202,116 @@ const authRouter = t.router({
     });
     return { success: true };
   }),
+});
+
+// Account-scoped contact provisioning. No route accepts a provider contact ID,
+// backfills an existing account, or clears an uncertain-POST marker.
+const moneybirdContactsRouter = t.router({
+  myStatus: protectedProcedure.input(z.void()).query(async ({ ctx }) => {
+    const result = await getMoneybirdContactStatus(ctx.user.id);
+    return { status: result.status };
+  }),
+  status: adminProcedure.input(z.object({ userId: z.number().int().positive().max(2147483647) }).strict())
+    .query(({ input }) => getMoneybirdContactStatus(input.userId)),
+  retry: adminProcedure.input(z.object({ userId: z.number().int().positive().max(2147483647) }).strict())
+    .mutation(async ({ input, ctx }) => {
+      if (!moneybirdContactProvisioningEnabled()) return { status: "disabled" as const };
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const previous = await getMoneybirdContactStatus(input.userId, db);
+      if (previous.status === "not_queued" || previous.status === "unavailable") return previous;
+      await writeCriticalAudit(db, { actorUserId: ctx.user.id, action: "moneybird.contact.retry_requested",
+        entityType: "user", entityId: input.userId, newValue: { status: previous.status }, ipAddress: clientIp(ctx.req) });
+      return { status: await processMoneybirdContact(input.userId, { db }) };
+    }),
+});
+// ─── Legal identity registry ──────────────────────────────────────────────────
+// Legal copy remains a concept. This router deliberately exposes no publication,
+// document mutation or legal-entity-switch action.
+const legalConfigRouter = t.router({
+  status: adminProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return legalRegistryStatus(db);
+  }),
+  initializeCurrentDraft: adminProcedure.mutation(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    const result = await ensureLegalDraftRegistry(db);
+    await writeAudit(db, {
+      actorUserId: ctx.user.id,
+      action: "legalConfig.initializeCurrentDraft",
+      entityType: "brandLegalRelease",
+      entityId: result.releaseId,
+      newValue: {
+        status: result.status,
+        publication: "not_published",
+        legalEntity: "Villa Vali Projects B.V.",
+        kvk: "99533162",
+      },
+      ipAddress: clientIp(ctx.req),
+    });
+    return result;
+  }),
+  assertFutureTransitionBlocked: adminProcedure.mutation(() => assertFutureEntityTransitionDisabled()),
+});
+
+// ─── Profile B internal demo ─────────────────────────────────────────────────
+// This query intentionally has no DB, network, storage, audit or provider call.
+// It must not reuse Invoercentrum, because that module correctly writes isolated
+// test evidence and is therefore unsuitable for a no-write walkthrough.
+const profileBDemoRouter = t.router({
+  journey: adminProcedure.query(() => getProfileBDemoJourney()),
+});
+
+// ─── Historical import (VV-2026-007) ─────────────────────────────────────────
+// Admin-only entry to the persistent CSV import. Only the "real" mode is
+// reachable here, so every call passes the closed historical_import gate first.
+// While the gate is closed the attempt is audited and nothing is parsed or written.
+const historicalImportRouter = t.router({
+  run: adminProcedure
+    .input(z.object({ csv: z.string().min(1).max(256 * 1024) }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      try {
+        return await runHistoricalImport(db as never, input.csv, { mode: "real", actorUserId: ctx.user.id });
+      } catch (error) {
+        if (error instanceof ReleaseGateError) {
+          await writeAudit(db, {
+            actorUserId: ctx.user.id,
+            action: "historical_import.run_blocked_security_stop",
+            entityType: "historicalImportRun",
+            entityId: 0,
+            newValue: { csvBytes: Buffer.byteLength(input.csv, "utf8") },
+            ipAddress: clientIp(ctx.req),
+          });
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        }
+        throw error;
+      }
+    }),
+  revert: adminProcedure
+    .input(z.object({ runId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      try {
+        return await revertHistoricalImportRun(db as never, input.runId, { mode: "real", actorUserId: ctx.user.id });
+      } catch (error) {
+        if (error instanceof ReleaseGateError) {
+          await writeAudit(db, {
+            actorUserId: ctx.user.id,
+            action: "historical_import.revert_blocked_security_stop",
+            entityType: "historicalImportRun",
+            entityId: input.runId,
+            ipAddress: clientIp(ctx.req),
+          });
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        }
+        throw error;
+      }
+    }),
 });
 
 // ─── Customers router ─────────────────────────────────────────────────────────
@@ -151,6 +382,9 @@ const customersRouter = t.router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const { id, ...data } = input;
+      // Linking a login account to a customer grants legacy property access, so it
+      // is an activation step. It stays behind the closed customer_activation gate.
+      if (data.userId != null) assertCustomerActivationOpen();
       await db.update(customers).set(data).where(eq(customers.id, id));
       return { success: true };
     }),
@@ -162,6 +396,166 @@ const customersRouter = t.router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db.update(customers).set({ isActive: false }).where(eq(customers.id, input.id));
       return { success: true };
+  }),
+});
+
+// ─── WoningPaspoort-aanvragen router ─────────────────────────────────────────
+// Separate from /admin/validatie: approval creates/reuses only a customer
+// contact record. It never claims a property or grants portal access.
+const founding100LeadsRouter = t.router({
+  list: adminProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return db.select().from(founding100Leads).orderBy(desc(founding100Leads.createdAt));
+  }),
+
+  approve: adminProcedure
+    .input(z.object({ leadId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      return db.transaction(async (tx) => {
+        const [lead] = await tx.select().from(founding100Leads).where(eq(founding100Leads.id, input.leadId)).limit(1);
+        if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Aanvraag niet gevonden." });
+        if (lead.status === "rejected") {
+          throw new TRPCError({ code: "CONFLICT", message: "Een afgewezen aanvraag moet eerst afzonderlijk worden beoordeeld." });
+        }
+        if (lead.status === "accepted" && lead.customerId) {
+          return { success: true, status: lead.status, customerId: lead.customerId, alreadyApproved: true };
+        }
+        const email = lead.email.trim().toLowerCase();
+        const existing = await tx.select({ id: customers.id }).from(customers).where(eq(customers.email, email)).limit(1);
+        let customerId = existing[0]?.id;
+        if (!customerId) {
+          const nameParts = lead.name.trim().split(/\s+/);
+          const firstName = nameParts.shift() || lead.name.trim();
+          const lastName = nameParts.join(" ") || null;
+          const result = await tx.insert(customers).values({
+            type: "particulier",
+            firstName,
+            lastName,
+            email,
+            phone: lead.phone,
+            notes: "Aangemaakt vanuit een goedgekeurde WoningPaspoort-aanvraag.",
+            createdBy: ctx.user.id,
+          });
+          customerId = Number(result[0].insertId);
+        }
+        await tx.update(founding100Leads).set({
+          status: "accepted",
+          customerId,
+          decisionBy: ctx.user.id,
+          decidedAt: new Date(),
+          rejectionReason: null,
+        }).where(eq(founding100Leads.id, input.leadId));
+        await writeCriticalAudit(tx, {
+          actorUserId: ctx.user.id,
+          action: "founding100.application_approved",
+          entityType: "founding100Lead",
+          entityId: input.leadId,
+          previousValue: { status: lead.status, customerId: lead.customerId ?? null },
+          newValue: { status: "accepted", customerId, invitationSent: false, marketingOptIn: lead.marketingOptIn },
+          ipAddress: clientIp(ctx.req),
+        });
+        return { success: true, status: "accepted" as const, customerId, alreadyApproved: false };
+      });
+    }),
+
+  reject: adminProcedure
+    .input(z.object({ leadId: z.number().int().positive(), reason: z.string().trim().min(3).max(1000) }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [lead] = await db.select().from(founding100Leads).where(eq(founding100Leads.id, input.leadId)).limit(1);
+      if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Aanvraag niet gevonden." });
+      if (lead.status === "accepted") {
+        throw new TRPCError({ code: "CONFLICT", message: "Een goedgekeurde aanvraag kan niet worden afgewezen." });
+      }
+      await db.transaction(async (tx) => {
+        await tx.update(founding100Leads).set({
+          status: "rejected",
+          decisionBy: ctx.user.id,
+          decidedAt: new Date(),
+          rejectionReason: input.reason,
+        }).where(eq(founding100Leads.id, input.leadId));
+        await writeCriticalAudit(tx, {
+          actorUserId: ctx.user.id,
+          action: "founding100.application_rejected",
+          entityType: "founding100Lead",
+          entityId: input.leadId,
+          previousValue: { status: lead.status },
+          newValue: { status: "rejected", reasonRecorded: true },
+          ipAddress: clientIp(ctx.req),
+        });
+      });
+      return { success: true, status: "rejected" as const };
+    }),
+
+  sendInvitation: adminProcedure
+    .input(z.object({ leadId: z.number().int().positive(), origin: z.string().url().max(500) }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [lead] = await db.select().from(founding100Leads).where(eq(founding100Leads.id, input.leadId)).limit(1);
+      if (!lead) throw new TRPCError({ code: "NOT_FOUND", message: "Aanvraag niet gevonden." });
+      if (lead.status !== "accepted" || !lead.customerId) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Keur de aanvraag eerst goed." });
+      }
+      const [customer] = await db.select().from(customers).where(eq(customers.id, lead.customerId)).limit(1);
+      if (!customer) throw new TRPCError({ code: "NOT_FOUND", message: "Gekoppeld klantrecord niet gevonden." });
+      assertCustomerActivationOpen(customer.email);
+      const [property] = await db.select({
+        street: properties.street,
+        houseNumber: properties.houseNumber,
+        city: properties.city,
+      }).from(properties).where(eq(properties.customerId, customer.id)).limit(1);
+      const propertyAddress = property ? `${property.street} ${property.houseNumber}, ${property.city}` : undefined;
+      const customerName = `${customer.firstName || ""} ${customer.lastName || ""}`.trim() || customer.email;
+      let emailResult: { success: boolean; error?: string };
+      if (customer.userId) {
+        emailResult = await sendPortalAccessEmail({
+          to: customer.email,
+          name: customerName,
+          loginUrl: `${input.origin}/login`,
+          propertyAddress,
+        });
+      } else {
+        // Reuse the still-valid token on retry; this cannot create a second account.
+        const [existingInvite] = await db.select().from(invitations)
+          .where(eq(invitations.customerId, customer.id))
+          .orderBy(desc(invitations.createdAt)).limit(1);
+        const reusable = existingInvite && !existingInvite.acceptedAt && existingInvite.expiresAt.getTime() > Date.now();
+        const token = reusable ? existingInvite.token : (await import("crypto")).randomBytes(48).toString("hex");
+        if (!reusable) {
+          await db.insert(invitations).values({
+            customerId: customer.id,
+            email: customer.email,
+            token,
+            invitedBy: ctx.user.id,
+            expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+          });
+        }
+        emailResult = await sendInvitationEmail({
+          to: customer.email,
+          name: customerName,
+          inviteUrl: `${input.origin}/registreren?invite=${token}&email=${encodeURIComponent(customer.email)}`,
+          propertyAddress,
+          invitedBy: ctx.user.name || "Comfortabel",
+        });
+      }
+      await db.update(founding100Leads).set({
+        invitationLastSentAt: emailResult.success ? new Date() : null,
+        invitationError: emailResult.success ? null : (emailResult.error || "Uitnodigingsmail kon niet worden verzonden.").slice(0, 2000),
+      }).where(eq(founding100Leads.id, lead.id));
+      await writeAudit(db, {
+        actorUserId: ctx.user.id,
+        action: emailResult.success ? "founding100.invitation_sent" : "founding100.invitation_failed",
+        entityType: "founding100Lead",
+        entityId: lead.id,
+        newValue: { emailSent: emailResult.success, customerId: customer.id, tokenReused: !customer.userId },
+        ipAddress: clientIp(ctx.req),
+      });
+      return { success: true, emailSent: emailResult.success, error: emailResult.error ?? null, customerId: customer.id };
     }),
 });
 
@@ -179,14 +573,23 @@ const propertiesRouter = t.router({
     .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      // Verify customer access (admin always allowed)
-      if (ctx.user.role !== "admin" && ctx.user.role !== "manager" && ctx.user.role !== "comfortabel_employee") {
+      const isStaff = ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.role === "comfortabel_employee";
+      // A customer may query only their own customer record, and only the
+      // passport IDs permitted by the authoritative membership policy.
+      if (!isStaff) {
         const cust = await db
           .select()
           .from(customers)
           .where(and(eq(customers.id, input.customerId), eq(customers.userId, ctx.user.id)))
           .limit(1);
         if (!cust[0]) throw new TRPCError({ code: "FORBIDDEN" });
+        const visibleIds = await visiblePropertyIdsForUser(db, ctx.user.id);
+        if (visibleIds.length === 0) return [];
+        return db
+          .select()
+          .from(properties)
+          .where(inArray(properties.id, visibleIds))
+          .orderBy(desc(properties.createdAt));
       }
       // Dual-model: collect property IDs from both models.
       const ids = new Set<number>();
@@ -224,42 +627,15 @@ const propertiesRouter = t.router({
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
-    // New model: properties via propertyMembers (active + pending = visible to owner)
-    const memberRows = await db
-      .select({ propertyId: propertyMembers.propertyId })
-      .from(propertyMembers)
-      .where(
-        and(
-          eq(propertyMembers.userId, ctx.user.id),
-          inArray(propertyMembers.status, ["active", "pending"])
-        )
-      );
-    const memberPropertyIds = memberRows.map((r) => r.propertyId);
+    const visibleIds = await visiblePropertyIdsForUser(db, ctx.user.id);
+    if (visibleIds.length === 0) return [];
 
-    // Legacy model: properties via customers.userId -> properties.customerId
-    const cust = await db
-      .select({ id: customers.id })
-      .from(customers)
-      .where(eq(customers.userId, ctx.user.id))
-      .limit(1);
-    const legacyPropertyIds: number[] = [];
-    if (cust[0]) {
-      const legacyRows = await db
-        .select({ id: properties.id })
-        .from(properties)
-        .where(eq(properties.customerId, cust[0].id));
-      legacyRows.forEach((r) => legacyPropertyIds.push(r.id));
-    }
-
-    // Merge and deduplicate
-    const allIds = Array.from(new Set([...memberPropertyIds, ...legacyPropertyIds]));
-    if (allIds.length === 0) return [];
-
-    return db
+    const rows = await db
       .select()
       .from(properties)
-      .where(inArray(properties.id, allIds))
+      .where(inArray(properties.id, visibleIds))
       .orderBy(desc(properties.createdAt));
+    return projectBillingProperties(rows, { db });
   }),
 
   get: protectedProcedure
@@ -274,7 +650,8 @@ const propertiesRouter = t.router({
         .limit(1);
       if (!result[0]) throw new TRPCError({ code: "NOT_FOUND" });
       await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.id);
-      return result[0];
+      void projectAcquisitionMilestones(db, { userId: ctx.user.id, userRole: ctx.user.role, propertyId: input.id });
+      return (await projectBillingProperties(result, { db }))[0];
     }),
 
   create: adminProcedure
@@ -427,23 +804,118 @@ const propertiesRouter = t.router({
       }
       // Audit each changed field (especially protected A/B fields).
       const before = await db.select().from(properties).where(eq(properties.id, id)).limit(1);
-      await db.update(properties).set(data).where(eq(properties.id, id));
+      if (!before[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Woning niet gevonden." });
+
+      const addressFields = ["street", "houseNumber", "postalCode", "city"] as const;
+      const isAddressChange = addressFields.some((field) => Object.prototype.hasOwnProperty.call(data, field));
+      let updateData: Record<string, unknown> = { ...data };
+
+      if (isAddressChange) {
+        const nextPostalCode = normalizeDutchPostalCode(String(data.postalCode ?? before[0].postalCode));
+        const nextHouseNumber = String(data.houseNumber ?? before[0].houseNumber).trim();
+        if (!isValidDutchPostalCode(nextPostalCode) || !/^[1-9][0-9]{0,4}$/.test(nextHouseNumber)) {
+          throw new TRPCError({
+            code: "BAD_REQUEST",
+            message: "Een adreswijziging vereist een geldige postcode en een numeriek huisnummer.",
+          });
+        }
+
+        const nextKey = normalizeAddressKey({
+          postalCode: nextPostalCode,
+          houseNumber: nextHouseNumber,
+          addition: before[0].addition ?? undefined,
+        });
+        const collisions = await db
+          .select({ id: properties.id })
+          .from(properties)
+          .where(and(eq(properties.normalizedAddressKey, nextKey), eq(properties.isActive, true)))
+          .limit(2);
+        if (collisions.some((property) => property.id !== id)) {
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: "Voor dit adres bestaat al een actief WoningPaspoort. Koppel de klant aan dat paspoort in plaats van het adres te overschrijven.",
+          });
+        }
+
+        // A BAG source proves one exact address. A manual address edit therefore
+        // clears provenance until a fresh PDOK/BAG candidate is confirmed.
+        updateData = {
+          ...data,
+          postalCode: nextPostalCode,
+          houseNumber: nextHouseNumber,
+          normalizedAddressKey: nextKey,
+          addressSource: "admin",
+          addressValidationStatus: "unvalidated",
+          bagObjectId: null,
+          bagNumberDesignationId: null,
+        };
+      }
+
+      await db.update(properties).set(updateData as any).where(eq(properties.id, id));
       // Trojan Horse: sync changed fields as data points (fire-and-forget)
       const isStaff = role === "admin" || role === "manager" || role === "comfortabel_employee";
       syncPropertyDataPoints(
         id,
-        data as Record<string, unknown>,
+        updateData,
         ctx.user.id,
         isStaff ? "comfortabel" : "klant",
         isStaff ? 80 : 50,
       ).catch(() => {/* silent */});
-      for (const field of Object.keys(data)) {
+      for (const field of Object.keys(updateData)) {
         await writeAudit(db, {
           actorUserId: ctx.user.id,
           action: "property.update",
           entityType: "property",
           entityId: id,
           previousValue: { field, value: (before[0] as any)?.[field] ?? null },
+          newValue: { field, value: updateData[field], category: fieldCategory(field) },
+          ipAddress: clientIp(ctx.req),
+        });
+      }
+      return { success: true };
+    }),
+
+  // Client-owned Category C property data. Official/validated fields are
+  // deliberately excluded from this contract and remain change-request-only.
+  updateMine: protectedProcedure
+    .input(z.object({
+      id: z.number(),
+      residents: z.number().int().min(0).max(50).optional(),
+    }).refine((input) => input.residents !== undefined, {
+      message: "Geef minstens één wijziging op.",
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.id);
+      const membership = await getMembership(db, ctx.user.id, input.id);
+      const staff = ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.role === "comfortabel_employee";
+      const editableMembership = membership.memberStatus === "active" && ["owner", "partner", "business_manager"].includes(membership.memberRole ?? "");
+      // A legacy customer-owner has access through the compatibility bridge and
+      // remains allowed to edit this explicitly whitelisted Category C field.
+      const legacyOwner = !membership.memberRole && await canUserAccessProperty(
+        db,
+        { id: ctx.user.id, role: ctx.user.role as AccountRole },
+        input.id,
+      );
+      if (!staff && !editableMembership && !legacyOwner) {
+        throw new TRPCError({ code: "FORBIDDEN", message: "U heeft geen bewerkrechten voor deze woning." });
+      }
+
+      const { id, ...data } = input;
+      const before = await db.select().from(properties).where(eq(properties.id, id)).limit(1);
+      if (!before[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Woning niet gevonden." });
+      await db.update(properties).set(data).where(eq(properties.id, id));
+      const isStaff = ctx.user.role === "admin" || ctx.user.role === "manager" || ctx.user.role === "comfortabel_employee";
+      await syncPropertyDataPoints(id, data as Record<string, unknown>, ctx.user.id, isStaff ? "comfortabel" : "klant", isStaff ? 80 : 50);
+      for (const field of Object.keys(data)) {
+        await writeAudit(db, {
+          actorUserId: ctx.user.id,
+          action: "property.update.mine",
+          entityType: "property",
+          entityId: id,
+          previousValue: { field, value: (before[0] as any)[field] ?? null },
           newValue: { field, value: (data as any)[field], category: fieldCategory(field) },
           ipAddress: clientIp(ctx.req),
         });
@@ -480,6 +952,26 @@ const propertiesRouter = t.router({
 
 // ─── Inspections router ───────────────────────────────────────────────────────
 
+const publicInspectionSelection = {
+  id: inspections.id,
+  propertyId: inspections.propertyId,
+  performedBy: inspections.performedBy,
+  type: inspections.type,
+  status: inspections.status,
+  inspectionDate: inspections.inspectionDate,
+  summary: inspections.summary,
+  scoreInstallaties: inspections.scoreInstallaties,
+  scoreBouwkundig: inspections.scoreBouwkundig,
+  scoreVeiligheid: inspections.scoreVeiligheid,
+  scoreVochtVentilatie: inspections.scoreVochtVentilatie,
+  scoreEnergie: inspections.scoreEnergie,
+  totalScore: inspections.totalScore,
+  woningGrade: inspections.woningGrade,
+  pdfUrl: inspections.pdfUrl,
+  createdAt: inspections.createdAt,
+  updatedAt: inspections.updatedAt,
+};
+
 const inspectionsRouter = t.router({
   listByProperty: protectedProcedure
     .input(z.object({ propertyId: z.number() }))
@@ -487,32 +979,48 @@ const inspectionsRouter = t.router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
-      return db
-        .select()
+      const rows = await db
+        .select(publicInspectionSelection)
         .from(inspections)
         .where(eq(inspections.propertyId, input.propertyId))
         .orderBy(desc(inspections.inspectionDate));
+      return ctx.user.role === "user" ? filterLegacyInspectionRows(db, "inspection", rows) : rows;
     }),
 
   get: protectedProcedure
     .input(z.object({ id: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const result = await db
-        .select()
+      const meta = await db
+        .select({ propertyId: inspections.propertyId })
         .from(inspections)
         .where(eq(inspections.id, input.id))
         .limit(1);
-      if (!result[0]) throw new TRPCError({ code: "NOT_FOUND" });
-      return result[0];
+      if (!meta[0]) throw new TRPCError({ code: "NOT_FOUND" });
+      if (ctx.user.role !== "admin") {
+        await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, meta[0].propertyId);
+      }
+      if (ctx.user.role === "user") await guardLegacyInspectionRoute(db, "inspection", input.id);
+      const result = await db.select().from(inspections).where(eq(inspections.id, input.id)).limit(1);
+      return ctx.user.role === "admin" ? result[0] : toClientInspection(result[0]);
     }),
 
   getItems: protectedProcedure
     .input(z.object({ inspectionId: z.number() }))
-    .query(async ({ input }) => {
+    .query(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const inspection = await db
+        .select({ propertyId: inspections.propertyId })
+        .from(inspections)
+        .where(eq(inspections.id, input.inspectionId))
+        .limit(1);
+      if (!inspection[0]) throw new TRPCError({ code: "NOT_FOUND" });
+      if (ctx.user.role !== "admin") {
+        await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, inspection[0].propertyId);
+      }
+      if (ctx.user.role === "user") await guardLegacyInspectionRoute(db, "inspection", input.inspectionId);
       return db
         .select()
         .from(inspectionItems)
@@ -531,6 +1039,17 @@ const inspectionsRouter = t.router({
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+
+      if (input.type === "nulmeting") {
+        const existingZeroMeasurement = await db
+          .select({ id: inspections.id })
+          .from(inspections)
+          .where(and(eq(inspections.propertyId, input.propertyId), eq(inspections.type, "nulmeting")))
+          .limit(1);
+        if (existingZeroMeasurement[0]) {
+          throw new TRPCError({ code: "CONFLICT", message: "Deze woning heeft al een 0-meting. Gebruik een vervolginspectie." });
+        }
+      }
 
       const result = await db.insert(inspections).values({
         propertyId: input.propertyId,
@@ -569,6 +1088,7 @@ const inspectionsRouter = t.router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const { id, ...data } = input;
+      await guardLegacyInspectionRoute(db, "item", id);
       await db.update(inspectionItems).set(data).where(eq(inspectionItems.id, id));
       return { success: true };
     }),
@@ -578,6 +1098,7 @@ const inspectionsRouter = t.router({
       z.object({
         id: z.number(),
         summary: z.string().optional(),
+        internalNotes: z.string().optional(),
         scoreInstallaties: z.number().min(0).max(100).optional(),
         scoreBouwkundig: z.number().min(0).max(100).optional(),
         scoreVeiligheid: z.number().min(0).max(100).optional(),
@@ -589,6 +1110,7 @@ const inspectionsRouter = t.router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
 
+      await guardLegacyInspectionRoute(db, "inspection", input.id);
       const scores = [
         input.scoreInstallaties,
         input.scoreBouwkundig,
@@ -609,6 +1131,7 @@ const inspectionsRouter = t.router({
         .set({
           status: "afgerond",
           summary: input.summary,
+          internalNotes: input.internalNotes,
           scoreInstallaties: input.scoreInstallaties,
           scoreBouwkundig: input.scoreBouwkundig,
           scoreVeiligheid: input.scoreVeiligheid,
@@ -645,11 +1168,12 @@ const maintenanceRouter = t.router({
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
-      return db
+      const rows = await db
         .select()
         .from(maintenanceIssues)
         .where(eq(maintenanceIssues.propertyId, input.propertyId))
         .orderBy(desc(maintenanceIssues.createdAt));
+      return ctx.user.role === "user" ? filterLegacyInspectionRows(db, "issue", rows) : rows;
     }),
 
   createIssue: adminProcedure
@@ -676,18 +1200,68 @@ const maintenanceRouter = t.router({
     .input(
       z.object({
         id: z.number(),
-        status: z.enum(["open", "in_behandeling", "gepland", "afgerond"]).optional(),
+        status: z.enum(["open", "in_behandeling", "gepland", "uitgevoerd", "afgerond"]).optional(),
         priority: z.enum(["laag", "normaal", "hoog", "urgent"]).optional(),
-        notes: z.string().optional(),
-        resolvedAt: z.date().optional(),
+        notes: z.string().max(5000).nullable().optional(),
+        dueDate: z.date().nullable().optional(),
+        executedAt: z.date().nullable().optional(),
+        resolvedAt: z.date().nullable().optional(),
+        completionEvidence: z.string().max(5000).nullable().optional(),
       })
     )
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      const { id, ...data } = input;
-      await db.update(maintenanceIssues).set(data).where(eq(maintenanceIssues.id, id));
-      return { success: true };
+      const current = await db.select().from(maintenanceIssues).where(eq(maintenanceIssues.id, input.id)).limit(1);
+      if (!current[0]) throw new TRPCError({ code: "NOT_FOUND", message: "Onderhoudspunt niet gevonden." });
+      await guardLegacyInspectionRoute(db, "issue", input.id);
+
+      const nextStatus = (input.status ?? current[0].status) as MaintenanceStatus;
+      const resolvedAt = input.resolvedAt ?? (nextStatus === "afgerond" ? new Date() : current[0].resolvedAt);
+      const lifecycleError = validateMaintenanceLifecycle({
+        currentStatus: current[0].status as MaintenanceStatus,
+        nextStatus,
+        dueDate: input.dueDate ?? current[0].dueDate,
+        executedAt: input.executedAt ?? current[0].executedAt,
+        resolvedAt,
+        completionEvidence: input.completionEvidence ?? current[0].completionEvidence,
+      });
+      if (lifecycleError) throw new TRPCError({ code: "BAD_REQUEST", message: lifecycleError });
+
+      const data = {
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.priority !== undefined ? { priority: input.priority } : {}),
+        ...(input.notes !== undefined ? { notes: input.notes } : {}),
+        ...(input.dueDate !== undefined ? { dueDate: input.dueDate } : {}),
+        ...(input.executedAt !== undefined ? { executedAt: input.executedAt } : {}),
+        ...(input.resolvedAt !== undefined || nextStatus === "afgerond" ? { resolvedAt } : {}),
+        ...(input.completionEvidence !== undefined ? { completionEvidence: input.completionEvidence } : {}),
+      };
+      if (Object.keys(data).length === 0) return { success: true, changed: false };
+
+      await db.update(maintenanceIssues).set(data).where(eq(maintenanceIssues.id, input.id));
+      await writeAudit(db, {
+        actorUserId: ctx.user.id,
+        action: "maintenance.update",
+        entityType: "maintenanceIssue",
+        entityId: input.id,
+        previousValue: {
+          status: current[0].status,
+          dueDate: current[0].dueDate,
+          executedAt: current[0].executedAt,
+          resolvedAt: current[0].resolvedAt,
+          hasCompletionEvidence: Boolean(current[0].completionEvidence),
+        },
+        newValue: {
+          status: nextStatus,
+          dueDate: input.dueDate ?? current[0].dueDate,
+          executedAt: input.executedAt ?? current[0].executedAt,
+          resolvedAt,
+          hasCompletionEvidence: Boolean(input.completionEvidence ?? current[0].completionEvidence),
+        },
+        ipAddress: clientIp(ctx.req),
+      });
+      return { success: true, changed: true };
     }),
 
   listPlanning: protectedProcedure
@@ -726,7 +1300,7 @@ const maintenanceRouter = t.router({
 // ─── Users router (admin) ─────────────────────────────────────────────────────
 
 const usersRouter = t.router({
-  list: staffProcedure.query(async () => {
+  list: managerProcedure.query(async () => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
     return db.select({
@@ -743,7 +1317,7 @@ const usersRouter = t.router({
     }).from(users).orderBy(desc(users.createdAt));
   }),
 
-  create: managerProcedure
+  create: adminProcedure
     .input(
       z.object({
         name: z.string().min(1),
@@ -755,6 +1329,9 @@ const usersRouter = t.router({
     .mutation(async ({ input }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      // A directly created customer login is account activation outside the
+      // invitation route; staff accounts remain an admin operation.
+      if (input.role === "user") assertCustomerActivationOpen();
       // Check for duplicate email
       const existing = await db
         .select({ id: users.id })
@@ -775,46 +1352,51 @@ const usersRouter = t.router({
       return { id: Number(result[0].insertId) };
     }),
 
-  setRole: managerProcedure
+  setRole: adminProcedure
     .input(z.object({ id: z.number(), role: z.enum(["user", "comfortabel_employee", "manager", "admin"]) }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       const before = await db.select({ role: users.role }).from(users).where(eq(users.id, input.id)).limit(1);
-      await db.update(users).set({ role: input.role }).where(eq(users.id, input.id));
-      await writeAudit(db, {
-        actorUserId: ctx.user.id,
-        action: "user.setRole",
-        entityType: "user",
-        entityId: input.id,
-        previousValue: { role: before[0]?.role },
-        newValue: { role: input.role },
-        ipAddress: clientIp(ctx.req),
+      if (!before[0]) throw new TRPCError({ code: "NOT_FOUND" });
+      await db.transaction(async (tx) => {
+        await tx.update(users).set({ role: input.role }).where(eq(users.id, input.id));
+        await writeCriticalAudit(tx, {
+          actorUserId: ctx.user.id,
+          action: "user.setRole",
+          entityType: "user",
+          entityId: input.id,
+          previousValue: { role: before[0].role },
+          newValue: { role: input.role },
+          ipAddress: clientIp(ctx.req),
+        });
       });
       return { success: true };
     }),
 
-  setActive: managerProcedure
+  setActive: adminProcedure
     .input(z.object({ id: z.number(), isActive: z.boolean() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db.update(users).set({ isActive: input.isActive }).where(eq(users.id, input.id));
-      // Deactivating an account also revokes its active property memberships
-      // (access is removed) but the WoningPaspoort records themselves are kept.
-      if (!input.isActive) {
-        await db
-          .update(propertyMembers)
-          .set({ status: "revoked" })
-          .where(and(eq(propertyMembers.userId, input.id), eq(propertyMembers.status, "active")));
-      }
-      await writeAudit(db, {
-        actorUserId: ctx.user.id,
-        action: input.isActive ? "user.activate" : "user.deactivate",
-        entityType: "user",
-        entityId: input.id,
-        newValue: { isActive: input.isActive },
-        ipAddress: clientIp(ctx.req),
+      await db.transaction(async (tx) => {
+        await tx.update(users).set({ isActive: input.isActive }).where(eq(users.id, input.id));
+        // Deactivating an account also revokes its active property memberships
+        // (access is removed) but the WoningPaspoort records themselves are kept.
+        if (!input.isActive) {
+          await tx
+            .update(propertyMembers)
+            .set({ status: "revoked" })
+            .where(and(eq(propertyMembers.userId, input.id), eq(propertyMembers.status, "active")));
+        }
+        await writeCriticalAudit(tx, {
+          actorUserId: ctx.user.id,
+          action: input.isActive ? "user.activate" : "user.deactivate",
+          entityType: "user",
+          entityId: input.id,
+          newValue: { isActive: input.isActive },
+          ipAddress: clientIp(ctx.req),
+        });
       });
       return { success: true };
     }),
@@ -825,7 +1407,7 @@ const usersRouter = t.router({
    * intact (those belong to the address, not the person). Personal data is
    * scrubbed so the account can no longer sign in or be identified.
    */
-  delete: managerProcedure
+  delete: adminProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -833,21 +1415,23 @@ const usersRouter = t.router({
       if (input.id === ctx.user.id) {
         throw new TRPCError({ code: "BAD_REQUEST", message: "U kunt uw eigen account niet verwijderen." });
       }
-      // Revoke all memberships (passport history is preserved).
-      await db.update(propertyMembers).set({ status: "revoked" }).where(eq(propertyMembers.userId, input.id));
-      // Anonymize personal data and disable sign-in.
       const anonEmail = `deleted-${input.id}-${Date.now()}@deleted.invalid`;
-      await db
-        .update(users)
-        .set({ name: "Verwijderde gebruiker", email: anonEmail, passwordHash: null, isActive: false })
-        .where(eq(users.id, input.id));
-      await writeAudit(db, {
-        actorUserId: ctx.user.id,
-        action: "user.delete",
-        entityType: "user",
-        entityId: input.id,
-        newValue: { anonymized: true, passportHistoryPreserved: true },
-        ipAddress: clientIp(ctx.req),
+      await db.transaction(async (tx) => {
+        // Revoke all memberships (passport history is preserved).
+        await tx.update(propertyMembers).set({ status: "revoked" }).where(eq(propertyMembers.userId, input.id));
+        // Anonymize personal data and disable sign-in.
+        await tx
+          .update(users)
+          .set({ name: "Verwijderde gebruiker", email: anonEmail, passwordHash: null, isActive: false })
+          .where(eq(users.id, input.id));
+        await writeCriticalAudit(tx, {
+          actorUserId: ctx.user.id,
+          action: "user.delete",
+          entityType: "user",
+          entityId: input.id,
+          newValue: { anonymized: true, passportHistoryPreserved: true },
+          ipAddress: clientIp(ctx.req),
+        });
       });
       return { success: true };
     }),
@@ -855,6 +1439,9 @@ const usersRouter = t.router({
   linkToCustomer: adminProcedure
     .input(z.object({ userId: z.number(), customerId: z.number() }))
     .mutation(async ({ input }) => {
+      // Same activation boundary as invitations.send: no account-to-customer link
+      // while customer_activation is closed.
+      assertCustomerActivationOpen();
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await db
@@ -875,7 +1462,18 @@ const documentsRouter = t.router({
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
       await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
       return db
-        .select()
+        .select({
+          id: documents.id,
+          propertyId: documents.propertyId,
+          inspectionId: documents.inspectionId,
+          inspectionItemId: documents.inspectionItemId,
+          uploadedBy: documents.uploadedBy,
+          type: documents.type,
+          contextSource: documents.contextSource,
+          title: documents.title,
+          mimeType: documents.mimeType,
+          createdAt: documents.createdAt,
+        })
         .from(documents)
         .where(eq(documents.propertyId, input.propertyId))
         .orderBy(desc(documents.createdAt));
@@ -883,17 +1481,298 @@ const documentsRouter = t.router({
 
   delete: adminProcedure
     .input(z.object({ id: z.number() }))
-    .mutation(async ({ input }) => {
+    .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-      await db.delete(documents).where(eq(documents.id, input.id));
-      return { success: true };
+      try {
+        assertCapabilityOpen("document_storage");
+      } catch (error) {
+        if (error instanceof ReleaseGateError) {
+          await writeAudit(db, {
+            actorUserId: ctx.user.id,
+            action: "document.delete_blocked_security_stop",
+            entityType: "document",
+            entityId: input.id,
+            ipAddress: clientIp(ctx.req),
+          });
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        }
+        throw error;
+      }
+      throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Documentverwijdering blijft geblokkeerd totdat byteverwijdering en retentie aantoonbaar zijn gevalideerd." });
     }),
 });
 
 // ─── Subscriptions router ────────────────────────────────────────────────────
 
 const subscriptionsRouter = t.router({
+  /** Customer-visible status, limited to subscriptions belonging to the current account. */
+  listMine: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return db
+      .select({
+        id: subscriptions.id,
+        planCode: subscriptions.planCode,
+        status: subscriptions.status,
+        provider: subscriptions.provider,
+        providerSubscriptionId: subscriptions.providerSubscriptionId,
+        currentPeriodEnd: subscriptions.currentPeriodEnd,
+        cancelAt: subscriptions.cancelAt,
+        propertyId: subscriptions.propertyId,
+        street: properties.street,
+        houseNumber: properties.houseNumber,
+        city: properties.city,
+      })
+      .from(subscriptions)
+      .innerJoin(customers, eq(customers.id, subscriptions.customerId))
+      .leftJoin(properties, eq(properties.id, subscriptions.propertyId))
+      .where(eq(customers.userId, ctx.user.id))
+      .orderBy(desc(subscriptions.createdAt));
+  }),
+  /**
+   * Records a customer cancellation intent with audit evidence.
+   * Provider cancellation is deliberately not claimed here: a live Moneybird
+   * cancellation API/SEPA contract is still an external release prerequisite.
+   */
+  requestCancellation: protectedProcedure
+    .input(z.object({
+      subscriptionId: z.number().int().positive(),
+      reason: z.string().trim().max(500).optional(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      if (billingV2Enabled() && await isBillingSubscription(input.subscriptionId)) {
+        try { return await requestBillingCancellation({ ...input, userId: ctx.user.id }); }
+        catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De opzegging kon niet veilig worden vastgelegd. Uw bestaande rechten blijven behouden." }); }
+      }
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [subscription] = await db
+        .select({
+          id: subscriptions.id,
+          customerId: subscriptions.customerId,
+          status: subscriptions.status,
+          provider: subscriptions.provider,
+          providerSubscriptionId: subscriptions.providerSubscriptionId,
+          currentPeriodEnd: subscriptions.currentPeriodEnd,
+        })
+        .from(subscriptions)
+        .innerJoin(customers, eq(customers.id, subscriptions.customerId))
+        .where(and(eq(subscriptions.id, input.subscriptionId), eq(customers.userId, ctx.user.id)))
+        .limit(1);
+      if (!subscription) throw new TRPCError({ code: "NOT_FOUND", message: "Abonnement niet gevonden." });
+      if (!canRequestSubscriptionCancellation(subscription.status)) {
+        throw new TRPCError({ code: "CONFLICT", message: "Dit abonnement kan niet meer worden opgezegd." });
+      }
+      const correlationKey = cancellationCorrelationKey(subscription.id);
+      const [existing] = await db
+        .select({ id: subscriptionAuditEvents.id })
+        .from(subscriptionAuditEvents)
+        .where(eq(subscriptionAuditEvents.correlationKey, correlationKey))
+        .limit(1);
+      if (existing) {
+        return { success: true, requestStatus: "already_received" as const, providerActionRequired: true };
+      }
+      const providerActionRequired = cancellationProviderActionRequired(subscription.provider, subscription.providerSubscriptionId);
+      // Cancellation is effective at the already paid period end; no immediate
+      // entitlement revocation and no provider mutation is performed here.
+      await db.update(subscriptions).set({
+        cancelAt: subscription.currentPeriodEnd,
+        cancellationReason: input.reason ?? "customer_request",
+      }).where(eq(subscriptions.id, subscription.id));
+      await writeAudit(db, {
+        actorUserId: ctx.user.id,
+        action: "subscription.cancellation_requested",
+        entityType: "subscription",
+        entityId: subscription.id,
+        newValue: {
+          status: "requested",
+          reason: input.reason ?? null,
+          providerActionRequired,
+          cancelAt: subscription.currentPeriodEnd,
+          providerCancellationPerformed: false,
+        },
+        ipAddress: clientIp(ctx.req),
+      });
+      // Durable provider-scoped audit record for idempotency. This does not
+      // change entitlement or payment state and cannot stop an invoice.
+      await db.insert(subscriptionAuditEvents).values({
+        subscriptionId: subscription.id,
+        customerId: subscription.customerId,
+        action: "subscription.cancellation_requested",
+        fromStatus: subscription.status,
+        toStatus: subscription.status,
+        reason: input.reason ?? "customer_request",
+        correlationKey,
+        metadata: JSON.stringify({ providerActionRequired, providerCancellationPerformed: false }),
+      });
+      return { success: true, requestStatus: "received" as const, providerActionRequired };
+    }),
+  /**
+   * Explicit provider follow-up for an already recorded cancellation request.
+   * This is intentionally admin-only and is never called by the customer
+   * request route, so a local request cannot silently stop billing.
+   */
+  executeMoneybirdCancellation: adminProcedure
+    .input(z.object({
+      subscriptionId: z.number().int().positive(),
+      endDate: z.string().date(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      if (billingV2Enabled() && await isBillingSubscription(input.subscriptionId)) {
+        try { return await executeBillingCancellation({ ...input, actorUserId: ctx.user.id }); }
+        catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De beëindiging bij Moneybird is nog niet bevestigd." }); }
+      }
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [subscription] = await db.select().from(subscriptions)
+        .where(and(eq(subscriptions.id, input.subscriptionId), eq(subscriptions.provider, "moneybird")))
+        .limit(1);
+      if (!subscription?.providerSubscriptionId) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Geen gekoppeld Moneybird-abonnement beschikbaar." });
+      }
+      const [request] = await db.select({ id: subscriptionAuditEvents.id }).from(subscriptionAuditEvents)
+        .where(and(eq(subscriptionAuditEvents.subscriptionId, subscription.id), eq(subscriptionAuditEvents.action, "subscription.cancellation_requested")))
+        .limit(1);
+      if (!request) throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Geen geregistreerd opzeggingsverzoek gevonden." });
+      const providerCorrelationKey = `subscription-provider-cancelled-${subscription.id}`;
+      const [alreadyDone] = await db.select({ id: subscriptionAuditEvents.id }).from(subscriptionAuditEvents)
+        .where(eq(subscriptionAuditEvents.correlationKey, providerCorrelationKey)).limit(1);
+      if (alreadyDone) return { success: true, alreadyCompleted: true as const, providerActionRequired: false };
+      try {
+        const result = await cancelMoneybirdProviderSubscription({
+          providerSubscriptionId: subscription.providerSubscriptionId,
+          endDate: new Date(`${input.endDate}T00:00:00.000Z`),
+        });
+        await db.transaction(async tx => {
+          await tx.update(subscriptions).set({ cancelAt: new Date(`${input.endDate}T00:00:00.000Z`) })
+            .where(eq(subscriptions.id, subscription.id));
+          await tx.insert(subscriptionAuditEvents).values({
+            subscriptionId: subscription.id,
+            customerId: subscription.customerId,
+            action: "subscription.provider_cancellation_confirmed",
+            fromStatus: subscription.status,
+            toStatus: subscription.status,
+            reason: "moneybird_delete_subscription",
+            correlationKey: providerCorrelationKey,
+            metadata: JSON.stringify({ provider: "moneybird", httpStatus: result.status, endDate: input.endDate, actorUserId: ctx.user.id }),
+          });
+        });
+        return { success: true, alreadyCompleted: false as const, providerActionRequired: false };
+      } catch (error) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: error instanceof Error ? error.message : "Provideropzegging mislukt." });
+      }
+    }),
+  // Binds a hosted Moneybird checkout to the authenticated user's active passport
+  // and creates the local pending subscription before Moneybird creates its
+  // provider subscription identifier.
+  moneybirdPilotAvailable: protectedProcedure.query(({ ctx }) => billingV2Enabled() ? billingAccountReady(ctx.user.id) : moneybirdPilotReady(ctx.user.email)),
+
+  // Controlled finite executor. No timer or production schedule is registered.
+  reconcileBilling: adminProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(25).default(10) }))
+    .mutation(async ({ input }) => runBillingBatch(input)),
+
+  approveBillingRecovery: adminProcedure
+    .input(z.object({ bindingId: z.number().int().positive(), invoiceId: z.string().regex(/^\d{1,30}$/), paymentId: z.string().regex(/^\d{1,30}$/) }))
+    .mutation(async ({ input, ctx }) => {
+      try { await approveBillingRecovery({ ...input, actorUserId: ctx.user.id }); return { success: true }; }
+      catch { throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Herstel van de betaling is nog niet veilig bevestigd." }); }
+    }),
+
+  createMoneybirdCheckoutRequest: protectedProcedure
+    .input(z.object({
+      customerId: z.number().int().positive().optional(),
+      propertyId: z.number().int().positive(),
+    }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        const customerId = input.customerId ?? await resolveMoneybirdCheckoutCustomer({
+          userId: ctx.user.id, userEmail: ctx.user.email, propertyId: input.propertyId,
+        });
+        return await createMoneybirdCheckoutRequest({
+          userId: ctx.user.id,
+          userEmail: ctx.user.email,
+          customerId,
+          propertyId: input.propertyId,
+        });
+      } catch (error) {
+        if (error instanceof Error && error.message === "ACTIVE_PROPERTY_MEMBERSHIP_REQUIRED") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "Een actief woninglidmaatschap is vereist voor deze betaalbinding." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_PILOT_UNAVAILABLE") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De beveiligde betaalpagina is momenteel niet beschikbaar." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_NATIVE_SUBSCRIPTION_ALREADY_EXISTS") {
+          throw new TRPCError({ code: "CONFLICT", message: "Moneybird heeft al een Digitaal-abonnement voor u. Gebruik ‘Controleer betaling’ om de bestaande betaling te controleren; start geen tweede abonnement." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_NATIVE_OTHER_CHECKOUT_PENDING") {
+          throw new TRPCError({ code: "CONFLICT", message: "Er staat al een betaalpoging voor een andere woning open. Rond die eerst af." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_NATIVE_CONTACT_IDENTITY_MISMATCH") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Uw persoonlijke Moneybird-koppeling moet door Comfortabel worden gecontroleerd. Er is geen betaling gestart." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_BILLING_CUSTOMER_AMBIGUOUS") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Uw factuurprofiel moet door Comfortabel worden gecontroleerd. Er is geen betaling gestart." });
+        }
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De abonnementsinstellingen konden niet veilig worden gecontroleerd. Er is geen betaling gestart. Probeer het later opnieuw." });
+      }
+    }),
+
+  verifyMoneybirdNativeCheckout: protectedProcedure
+    .input(z.object({ customerId: z.number().int().positive().optional(), propertyId: z.number().int().positive() }))
+    .mutation(async ({ ctx, input }) => {
+      try {
+        const customerId = input.customerId ?? await resolveMoneybirdCheckoutCustomer({
+          userId: ctx.user.id, userEmail: ctx.user.email, propertyId: input.propertyId,
+        });
+        return await verifyMoneybirdNativeCheckout({ ...input, customerId, userId: ctx.user.id, userEmail: ctx.user.email });
+      } catch (error) {
+        if (error instanceof Error && error.message === "ACTIVE_PROPERTY_MEMBERSHIP_REQUIRED") {
+          throw new TRPCError({ code: "FORBIDDEN", message: "U heeft geen actief lidmaatschap voor deze woning." });
+        }
+        if (error instanceof Error && error.message === "MONEYBIRD_NATIVE_BASELINE_REQUIRED") {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Start eerst vanuit deze pagina een beveiligde betaalpoging voor uw woning." });
+        }
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De betaling kon nog niet veilig worden bevestigd. Start geen tweede abonnement; probeer de controle later opnieuw." });
+      }
+    }),
+
+  /**
+   * Staff-only bridge for the provider callback/manual reconciliation step.
+   * The request ID is the immutable checkout binding; no contact-wide guessing
+   * is permitted here. The Moneybird route still revalidates the invoice before
+   * any Premium activation occurs.
+   */
+  linkMoneybirdSubscription: adminProcedure
+    .input(z.object({
+      requestId: z.string().min(1).max(160),
+      providerSubscriptionId: z.string().regex(/^\d{1,30}$/),
+    }))
+    .mutation(async ({ input }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [request] = await db.select({
+        requestId: paymentCheckoutRequests.requestId,
+        provider: paymentCheckoutRequests.provider,
+        status: paymentCheckoutRequests.status,
+      }).from(paymentCheckoutRequests).where(eq(paymentCheckoutRequests.requestId, input.requestId)).limit(1);
+      if (!request || request.provider !== "moneybird") {
+        throw new TRPCError({ code: "NOT_FOUND", message: "Checkoutaanvraag niet gevonden." });
+      }
+      if (request.status !== "pending_link" && request.status !== "linked") {
+        throw new TRPCError({ code: "CONFLICT", message: "Deze checkoutaanvraag kan niet meer worden gekoppeld." });
+      }
+      try {
+        return await linkMoneybirdSubscription(input);
+      } catch (error) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: error instanceof Error ? error.message : "Moneybird-abonnement kon niet worden gekoppeld.",
+        });
+      }
+    }),
+
   // Get feature flags for a given tier
   getFeatures: publicProcedure
     .input(z.object({ tier: z.enum(["free", "digital", "basis", "plus", "premium"]) }))
@@ -973,8 +1852,17 @@ const invitationsRouter = t.router({
       origin: z.string(),
     }))
     .mutation(async ({ ctx, input }) => {
+      // Without an active limited test release the closed gate stops the call
+      // before any database access, exactly as before.
+      if (!isLimitedReleaseActiveFor("customer_activation") && !isWoningPaspoortAcceptanceActive()) assertCustomerActivationOpen();
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      // The scope is the customer's own address: only a synthetic test customer
+      // can match the limited release; every other customer stays closed.
+      const [scopeRow] = await db.select({ email: customers.email }).from(customers).where(eq(customers.id, input.customerId)).limit(1);
+      if (!isWoningPaspoortAcceptanceActive() || !isWoningPaspoortAcceptanceRecipient(scopeRow?.email ?? "")) {
+        assertCustomerActivationOpen(scopeRow?.email);
+      }
 
       // Get customer
       const customerRows = await db.select().from(customers).where(eq(customers.id, input.customerId)).limit(1);
@@ -983,6 +1871,7 @@ const invitationsRouter = t.router({
 
       // Get first property for address
       const propertyRows = await db.select({
+        id: properties.id,
         street: properties.street,
         houseNumber: properties.houseNumber,
         city: properties.city,
@@ -992,37 +1881,86 @@ const invitationsRouter = t.router({
         ? `${property.street} ${property.houseNumber}, ${property.city}`
         : undefined;
 
-      // Generate invite token (valid 7 days)
-      const { randomBytes } = await import("crypto");
-      const token = randomBytes(48).toString("hex");
-      const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
-      await db.insert(invitations).values({
-        customerId: input.customerId,
-        email: customer.email,
-        token,
-        invitedBy: ctx.user.id,
-        expiresAt,
-      });
-
-      const inviteUrl = `${input.origin}/registreren?invite=${token}&email=${encodeURIComponent(customer.email)}`;
       const customerName = customer.type === "bedrijf" || customer.type === "vastgoed"
         ? (customer.companyName || customer.email)
         : `${customer.firstName || ""} ${customer.lastName || ""}`.trim() || customer.email;
 
-      const emailResult = await sendInvitationEmail({
-        to: customer.email,
-        name: customerName,
-        inviteUrl,
-        propertyAddress,
-        invitedBy: ctx.user.name || "Comfortabel",
-      });
+      let acceptanceReservationId: string | null = null;
+      if (isWoningPaspoortAcceptanceActive()) {
+        if (customer.userId) {
+          throw new TRPCError({ code: "CONFLICT", message: "Een bestaand account wordt niet gewijzigd door deze tijdelijke acceptatieproef." });
+        }
+        if (!property || !bindWoningPaspoortAcceptanceIdentity({ email: customer.email, customerId: customer.id, propertyId: property.id })) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "Deze tijdelijke acceptatieproef is niet aan dit synthetische dossier gebonden." });
+        }
+        acceptanceReservationId = reserveWoningPaspoortAcceptanceAction({
+          email: customer.email,
+          action: "invitation",
+          customerId: customer.id,
+          propertyId: property.id,
+        });
+        if (!acceptanceReservationId) {
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: "De tijdelijke uitnodigingslimiet is bereikt of verlopen." });
+        }
+      }
 
-      return {
-        success: true,
-        emailSent: emailResult.success,
-        inviteUrl,
-      };
+      // Existing linked accounts must not receive a registration link: /registreren
+      // rejects an email that already exists. Send a neutral login link instead.
+      if (customer.userId) {
+        const loginUrl = `${input.origin}/login`;
+        const emailResult = await sendPortalAccessEmail({
+          to: customer.email,
+          name: customerName,
+          loginUrl,
+          propertyAddress,
+        });
+        return {
+          success: true,
+          emailSent: emailResult.success,
+          deliveryKind: "existing_account" as const,
+        };
+      }
+
+      // Generate invite token; acceptance links are deliberately short-lived.
+      const { randomBytes } = await import("crypto");
+      const token = randomBytes(48).toString("hex");
+      const expiresAt = new Date(Date.now() + (acceptanceReservationId ? WONINGPASPOORT_ACCEPTANCE_TOKEN_MS : 7 * 24 * 60 * 60 * 1000));
+
+      try {
+        await db.insert(invitations).values({
+          customerId: input.customerId,
+          email: customer.email,
+          token,
+          invitedBy: ctx.user.id,
+          expiresAt,
+        });
+
+        const inviteUrl = `${input.origin}/registreren?invite=${token}&email=${encodeURIComponent(customer.email)}`;
+        const emailResult = await sendInvitationEmail({
+          to: customer.email,
+          name: customerName,
+          inviteUrl,
+          propertyAddress,
+          invitedBy: ctx.user.name || "Comfortabel",
+          acceptanceReservationId: acceptanceReservationId ?? undefined,
+        });
+        if (!emailResult.success && acceptanceReservationId) {
+          await db.delete(invitations).where(eq(invitations.token, token));
+          releaseWoningPaspoortAcceptanceReservation(acceptanceReservationId);
+        }
+
+        return {
+          success: true,
+          emailSent: emailResult.success,
+          inviteUrl,
+        };
+      } catch (error) {
+        if (acceptanceReservationId) {
+          await db.delete(invitations).where(eq(invitations.token, token));
+          releaseWoningPaspoortAcceptanceReservation(acceptanceReservationId);
+        }
+        throw error;
+      }
     }),
 
   // List invitations for a customer
@@ -1062,6 +2000,9 @@ const passportRouter = t.router({
         buildYear: z.number().optional(),
         surfaceM2: z.number().optional(),
         residents: z.number().optional(),
+        addressSource: z.enum(["customer", "admin", "bag", "import", "migration"]).optional(),
+        bagObjectId: z.string().max(32).optional(),
+        bagNumberDesignationId: z.string().max(32).optional(),
       })
     )
     .mutation(async ({ input, ctx }) => {
@@ -1077,115 +2018,28 @@ const passportRouter = t.router({
         });
       }
       input = { ...input, postalCode: normalizeDutchPostalCode(input.postalCode) };
-      const ip = clientIp(ctx.req);
       const role = ctx.user.role as AccountRole;
-      const key = normalizeAddressKey(input);
-
-      // Look for an existing ACTIVE passport at this normalized address.
-      const existing = await db
-        .select()
-        .from(properties)
-        .where(and(eq(properties.normalizedAddressKey, key), eq(properties.isActive, true)))
-        .limit(1);
-
-      if (existing[0]) {
-        const prop = existing[0];
-        // Already a member?
-        const existingMember = await getMembership(db, ctx.user.id, prop.id);
-        if (existingMember.memberStatus === "active") {
-          return { outcome: "already_member" as const, propertyId: prop.id };
-        }
-        if (existingMember.memberStatus === "pending") {
-          return { outcome: "claim_pending" as const, propertyId: prop.id };
-        }
-        // Register a pending claim — NO access until an admin confirms.
-        await db.insert(propertyMembers).values({
-          propertyId: prop.id,
-          userId: ctx.user.id,
-          role: "pending_applicant",
-          status: "pending",
-        });
-        await writeAudit(db, {
-          actorUserId: ctx.user.id,
-          action: "member.claim",
-          entityType: "property",
-          entityId: prop.id,
-          newValue: { userId: ctx.user.id, role: "pending_applicant", status: "pending" },
-          ipAddress: ip,
-        });
-        return { outcome: "claim_pending" as const, propertyId: prop.id };
+      const passport = await retryQuickActivateTransaction(() => db.transaction(async tx =>
+        createOrClaimPassport(tx, {
+          address: { ...input, source: input.addressSource ?? (role === "user" ? "customer" : "admin") },
+          residentUserId: ctx.user.id, actorUserId: ctx.user.id, actorRole: role,
+          awaitingValidation: role === "user", ipAddress: clientIp(ctx.req),
+          initialFields: { propertyType: input.propertyType, buildYear: input.buildYear, surfaceM2: input.surfaceM2, residents: input.residents },
+        })
+      ));
+      if (passport.outcome === "created") {
+        // Preserve existing data point enrichment after the critical transaction.
+        syncNewProperty(passport.propertyId, {
+          street: input.street, houseNumber: input.houseNumber, postalCode: input.postalCode,
+          city: input.city, propertyType: input.propertyType ?? "tussenwoning",
+          buildYear: input.buildYear, surfaceM2: input.surfaceM2, residents: input.residents,
+        }, ctx.user.id).catch(() => {});
+        try {
+          const existingProfile = await db.select({ id: userProfile.id }).from(userProfile).where(eq(userProfile.userId, ctx.user.id)).limit(1);
+          if (!existingProfile[0]) await db.insert(userProfile).values({ userId: ctx.user.id, preferredContact: "email", marketingOptIn: false });
+        } catch { console.warn("[passport.createOrClaim] Profile projection deferred"); }
       }
-
-      // No existing passport → create new, actor becomes active owner.
-      const createdByRole = (role === "comfortabel_employee" || role === "manager" || role === "admin")
-        ? role
-        : "user";
-      const res = await db.insert(properties).values({
-        street: input.street,
-        houseNumber: input.houseNumber,
-        addition: input.addition,
-        houseLetter: input.houseLetter,
-        postalCode: input.postalCode,
-        city: input.city,
-        normalizedAddressKey: key,
-        propertyType: input.propertyType ?? "tussenwoning",
-        buildYear: input.buildYear,
-        surfaceM2: input.surfaceM2,
-        residents: input.residents,
-        subscriptionType: "free",
-        addressSource: role === "user" ? "customer" : "admin",
-        createdByRole: createdByRole as any,
-        createdByUserId: ctx.user.id,
-        // Optie A: a property created by a client (non-staff) starts awaiting
-        // Comfortabel validation. Score/reports/Mati stay locked until staff
-        // validates it. Staff-created properties go straight to "concept".
-        status: role === "user" ? "wacht_op_validatie" : "concept",
-        isActive: true,
-      });
-      const propertyId = Number((res[0] as any).insertId);
-      await db.insert(propertyMembers).values({
-        propertyId,
-        userId: ctx.user.id,
-        role: "owner",
-        status: "active",
-        confirmedBy: ctx.user.id,
-        confirmedAt: new Date(),
-      });
-      await writeAudit(db, {
-        actorUserId: ctx.user.id,
-        action: "property.create",
-        entityType: "property",
-        entityId: propertyId,
-        newValue: { normalizedAddressKey: key, role: "owner" },
-        ipAddress: ip,
-      });
-      // Trojan Horse: sync all initial property fields as data points (fire-and-forget)
-      syncNewProperty(propertyId, {
-        street: input.street,
-        houseNumber: input.houseNumber,
-        postalCode: input.postalCode,
-        city: input.city,
-        propertyType: input.propertyType ?? "tussenwoning",
-        buildYear: input.buildYear,
-        surfaceM2: input.surfaceM2,
-        residents: input.residents,
-      }, ctx.user.id).catch(() => {/* silent */});
-
-      // Idempotently ensure the owner has a personal Eigen Huis Dossier shell.
-      // Covers accounts created before registration auto-created one (e.g. OAuth).
-      try {
-        const existingProfile = await db
-          .select({ id: userProfile.id })
-          .from(userProfile)
-          .where(eq(userProfile.userId, ctx.user.id))
-          .limit(1);
-        if (!existingProfile[0]) {
-          await db.insert(userProfile).values({ userId: ctx.user.id, preferredContact: "email", marketingOptIn: false });
-        }
-      } catch (e) {
-        console.error("[passport.createOrClaim] ensureUserProfile failed", e);
-      }
-      return { outcome: "created" as const, propertyId };
+      return passport;
     }),
 
   /** Personal "Eigen Huis Dossier" profile of the current user (Category C data). */
@@ -1228,47 +2082,26 @@ const passportRouter = t.router({
   myPassports: protectedProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
-    // Active memberships.
-    const members = await db
-      .select()
-      .from(propertyMembers)
-      .where(and(eq(propertyMembers.userId, ctx.user.id), eq(propertyMembers.status, "active")));
-    const ids = new Set<number>(members.map((m) => m.propertyId));
-    // Legacy bridge: properties linked via customers.userId.
-    const linkedCustomers = await db
-      .select({ id: customers.id })
-      .from(customers)
-      .where(eq(customers.userId, ctx.user.id));
-    for (const c of linkedCustomers) {
-      const props = await db
-        .select({ id: properties.id })
-        .from(properties)
-        .where(eq(properties.customerId, c.id));
-      props.forEach((p) => ids.add(p.id));
-    }
-    if (ids.size === 0) return [];
+    const visibleIds = await visiblePropertyIdsForUser(db, ctx.user.id);
+    if (visibleIds.length === 0) return [];
     const all = await db.select().from(properties).orderBy(desc(properties.createdAt));
-    return all.filter((p) => ids.has(p.id) && p.isActive);
+    return all.filter((p) => visibleIds.includes(p.id) && p.isActive);
   }),
 
   /** Pending claims the current user has submitted (shown as "Aanvraag ontvangen"). */
   myPendingClaims: protectedProcedure.query(async ({ ctx }) => {
     const db = await getDb();
     if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    // A claimant needs a receipt/status only. Do not reveal passport address,
+    // financial, technical or other property data before claim confirmation.
     const rows = await db
       .select({
         memberId: propertyMembers.id,
-        propertyId: propertyMembers.propertyId,
         status: propertyMembers.status,
         role: propertyMembers.role,
         createdAt: propertyMembers.createdAt,
-        street: properties.street,
-        houseNumber: properties.houseNumber,
-        postalCode: properties.postalCode,
-        city: properties.city,
       })
       .from(propertyMembers)
-      .innerJoin(properties, eq(properties.id, propertyMembers.propertyId))
       .where(and(eq(propertyMembers.userId, ctx.user.id), eq(propertyMembers.status, "pending")));
     return rows;
   }),
@@ -1381,7 +2214,7 @@ const passportRouter = t.router({
     }),
 
   /** Confirm a pending claim: assign a real role and activate it. */
-  confirmClaim: staffProcedure
+  confirmClaim: adminProcedure
     .input(
       z.object({
         memberId: z.number(),
@@ -1442,7 +2275,7 @@ const passportRouter = t.router({
       const photoCount = docs.filter(d => d.type === "foto").length;
       // Get user profile for phone/contact.
       const [profile] = await db.select().from(userProfile).where(eq(userProfile.userId, ctx.user.id)).limit(1);
-      return calculateCompleteness({
+      const completion = calculateCompleteness({
         buildYear: prop.buildYear,
         surfaceM2: prop.surfaceM2,
         propertyType: prop.propertyType,
@@ -1460,6 +2293,8 @@ const passportRouter = t.router({
         profilePhone: profile?.phone,
         preferredContact: profile?.preferredContact,
       });
+      void projectAcquisitionMilestones(db, { userId: ctx.user.id, userRole: ctx.user.role, propertyId: input.propertyId, completenessScore: completion.score });
+      return completion;
     }),
 
   /** Request a 0-meting (physical inspection) for a property. */
@@ -1476,6 +2311,10 @@ const passportRouter = t.router({
       await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
       const [prop] = await db.select().from(properties).where(eq(properties.id, input.propertyId)).limit(1);
       if (!prop) throw new TRPCError({ code: "NOT_FOUND" });
+      const serviceArea = decideServiceArea({ postalCode: prop.postalCode, countryCode: "NL" });
+      if (!serviceArea.inStandardArea) {
+        throw new TRPCError({ code: "PRECONDITION_FAILED", message: serviceAreaUserMessage(serviceArea) });
+      }
       const res = await db.insert(zeroMeasurementRequests).values({
         userId: ctx.user.id,
         propertyId: input.propertyId,
@@ -1483,6 +2322,8 @@ const passportRouter = t.router({
         preferredDate: input.preferredDate,
         notes: input.notes,
         status: "aangevraagd",
+        capacityDecision: "pending",
+        paymentStatus: "not_requested",
       });
       const reqId = Number((res[0] as any).insertId);
       // Notify Comfortabel owner.
@@ -1493,6 +2334,102 @@ const passportRouter = t.router({
       return { success: true, requestId: reqId };
     }),
 
+  /** Staff reviews capacity; no payment provider is called. */
+  reviewZeroMeasurementCapacity: staffProcedure
+    .input(z.object({ id: z.number(), decision: z.enum(["approved", "rejected"]), note: z.string().max(500).optional() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [request] = await db.select().from(zeroMeasurementRequests).where(eq(zeroMeasurementRequests.id, input.id)).limit(1);
+      if (!request) throw new TRPCError({ code: "NOT_FOUND" });
+      try {
+        const transition = capacityReviewTransition(request, input.decision);
+        await db.update(zeroMeasurementRequests).set({
+          status: transition.status,
+          capacityDecision: transition.capacityDecision,
+          capacityReviewedAt: new Date(),
+          capacityReviewedBy: ctx.user.id,
+          notes: input.note ?? request.notes,
+        }).where(eq(zeroMeasurementRequests.id, input.id));
+        await writeAudit(db, {
+          actorUserId: ctx.user.id,
+          action: "zeroMeasurement.capacityReview",
+          entityType: "zeroMeasurementRequest",
+          entityId: input.id,
+          previousValue: { status: request.status, capacityDecision: request.capacityDecision },
+          newValue: transition,
+          ipAddress: clientIp(ctx.req),
+        });
+        return { success: true, ...transition };
+      } catch (error) {
+        if (error instanceof ZeroMeasurementWorkflowError)
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        throw error;
+      }
+    }),
+  /** Confirm an available slot after capacity approval. */
+  confirmZeroMeasurementAvailability: staffProcedure
+    .input(z.object({ id: z.number(), available: z.boolean() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [request] = await db.select().from(zeroMeasurementRequests).where(eq(zeroMeasurementRequests.id, input.id)).limit(1);
+      if (!request) throw new TRPCError({ code: "NOT_FOUND" });
+      try {
+        const transition = availabilityTransition(request, input.available);
+        await db.update(zeroMeasurementRequests).set({
+          status: transition.status,
+          availabilityConfirmedAt: new Date(),
+          availabilityConfirmedBy: ctx.user.id,
+        }).where(eq(zeroMeasurementRequests.id, input.id));
+        await writeAudit(db, {
+          actorUserId: ctx.user.id,
+          action: "zeroMeasurement.availabilityConfirmed",
+          entityType: "zeroMeasurementRequest",
+          entityId: input.id,
+          newValue: transition,
+          ipAddress: clientIp(ctx.req),
+        });
+        return { success: true, ...transition };
+      } catch (error) {
+        if (error instanceof ZeroMeasurementWorkflowError)
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        throw error;
+      }
+    }),
+  /** Create an idempotent local payment request only after both pre-checks. */
+  issueZeroMeasurementPaymentRequest: staffProcedure
+    .input(z.object({ id: z.number() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [request] = await db.select().from(zeroMeasurementRequests).where(eq(zeroMeasurementRequests.id, input.id)).limit(1);
+      if (!request) throw new TRPCError({ code: "NOT_FOUND" });
+      try {
+        const transition = paymentRequestTransition(request, input.id);
+        if (!transition.reused) {
+          await db.update(zeroMeasurementRequests).set({
+            status: transition.status,
+            orderId: transition.orderId,
+            paymentStatus: "requested",
+            paymentRequestedAt: new Date(),
+          }).where(eq(zeroMeasurementRequests.id, input.id));
+          await writeAudit(db, {
+            actorUserId: ctx.user.id,
+            action: "zeroMeasurement.paymentRequestCreated",
+            entityType: "zeroMeasurementRequest",
+            entityId: input.id,
+            newValue: { ...transition, providerCall: false },
+            ipAddress: clientIp(ctx.req),
+          });
+        }
+        return { success: true, ...transition, providerCall: false };
+      } catch (error) {
+        if (error instanceof ZeroMeasurementWorkflowError)
+          throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+        throw error;
+      }
+    }),
   /** List all 0-meting requests (admin). */
   listZeroMeasurements: staffProcedure.query(async () => {
     const db = await getDb();
@@ -1501,6 +2438,10 @@ const passportRouter = t.router({
       .select({
         id: zeroMeasurementRequests.id,
         status: zeroMeasurementRequests.status,
+        capacityDecision: zeroMeasurementRequests.capacityDecision,
+        availabilityConfirmedAt: zeroMeasurementRequests.availabilityConfirmedAt,
+        orderId: zeroMeasurementRequests.orderId,
+        paymentStatus: zeroMeasurementRequests.paymentStatus,
         phone: zeroMeasurementRequests.phone,
         preferredDate: zeroMeasurementRequests.preferredDate,
         notes: zeroMeasurementRequests.notes,
@@ -1523,11 +2464,28 @@ const passportRouter = t.router({
   updateZeroMeasurementStatus: staffProcedure
     .input(z.object({
       id: z.number(),
-      status: z.enum(["aangevraagd", "ingepland", "uitgevoerd", "geannuleerd"]),
+      status: z.enum(["aangevraagd", "capaciteit_in_review", "capaciteit_goedgekeurd", "capaciteit_afgewezen", "beschikbaar_bevestigd", "betaalverzoek_verzonden", "betaald", "ingepland", "uitgevoerd", "geannuleerd"]),
     }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
       if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      const [request] = await db.select().from(zeroMeasurementRequests).where(eq(zeroMeasurementRequests.id, input.id)).limit(1);
+      if (!request) throw new TRPCError({ code: "NOT_FOUND" });
+      if (input.status === "ingepland") {
+        try {
+          schedulingTransition(request);
+        } catch (error) {
+          if (error instanceof ZeroMeasurementWorkflowError)
+            throw new TRPCError({ code: "PRECONDITION_FAILED", message: error.message });
+          throw error;
+        }
+      }
+      if (["betaald", "betaalverzoek_verzonden", "beschikbaar_bevestigd", "capaciteit_goedgekeurd"].includes(input.status) && request.status !== input.status) {
+        throw new TRPCError({
+          code: "PRECONDITION_FAILED",
+          message: "Gebruik de specifieke Nulmeting-workflowactie voor deze status.",
+        });
+      }
       await db
         .update(zeroMeasurementRequests)
         .set({ status: input.status })
@@ -1544,7 +2502,7 @@ const passportRouter = t.router({
     }),
 
   /** Reject or revoke a claim/membership. */
-  revokeMember: staffProcedure
+  revokeMember: adminProcedure
     .input(z.object({ memberId: z.number() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -1673,7 +2631,7 @@ const changeRequestsRouter = t.router({
   }),
 
   /** Approve a change request: apply the proposed value to the property field. */
-  approve: staffProcedure
+  approve: managerProcedure
     .input(z.object({ id: z.number(), reviewNote: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -1704,7 +2662,7 @@ const changeRequestsRouter = t.router({
     }),
 
   /** Reject a change request without applying it. */
-  reject: staffProcedure
+  reject: managerProcedure
     .input(z.object({ id: z.number(), reviewNote: z.string().optional() }))
     .mutation(async ({ input, ctx }) => {
       const db = await getDb();
@@ -1726,11 +2684,210 @@ const changeRequestsRouter = t.router({
     }),
 });
 
-// ─── App router ───────────────────────────────────────────────────────────────
+// ─── Service requests router (handmatige ontzorgingsproef) ─────────────────────
 
+const serviceRequestsRouter = t.router({
+  listMine: protectedProcedure
+    .input(z.object({ propertyId: z.number() }))
+    .query(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
+      return db
+        .select()
+        .from(serviceRequests)
+        .where(and(eq(serviceRequests.propertyId, input.propertyId), eq(serviceRequests.requestedBy, ctx.user.id)))
+        .orderBy(desc(serviceRequests.createdAt));
+    }),
+
+  requestHelp: protectedProcedure
+    .input(z.object({
+      propertyId: z.number(),
+      maintenanceIssueId: z.number(),
+      contactPreference: z.enum(["email", "phone", "none"]).default("email"),
+      note: z.string().max(500).optional(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      await assertPropertyAccess(db, { id: ctx.user.id, role: ctx.user.role as AccountRole }, input.propertyId);
+
+      const [issue] = await db
+        .select()
+        .from(maintenanceIssues)
+        .where(and(eq(maintenanceIssues.id, input.maintenanceIssueId), eq(maintenanceIssues.propertyId, input.propertyId)))
+        .limit(1);
+      if (!issue) throw new TRPCError({ code: "NOT_FOUND", message: "Onderhoudspunt niet gevonden." });
+      if (!canRequestHelpForIssue(issue.status)) throw new TRPCError({ code: "BAD_REQUEST", message: "Voor een afgerond onderhoudspunt is geen hulpverzoek nodig." });
+
+      const [existing] = await db
+        .select({ id: serviceRequests.id, status: serviceRequests.status })
+        .from(serviceRequests)
+        .where(and(
+          eq(serviceRequests.propertyId, input.propertyId),
+          eq(serviceRequests.maintenanceIssueId, input.maintenanceIssueId),
+          eq(serviceRequests.requestedBy, ctx.user.id),
+          inArray(serviceRequests.status, ACTIVE_SERVICE_REQUEST_STATUSES),
+        ))
+        .limit(1);
+      if (existing) return { success: true, requestId: existing.id, alreadyRequested: true };
+
+      const result = await db.insert(serviceRequests).values({
+        propertyId: input.propertyId,
+        maintenanceIssueId: input.maintenanceIssueId,
+        requestedBy: ctx.user.id,
+        contactPreference: input.contactPreference,
+        note: normalizeServiceRequestNote(input.note),
+        status: "aangevraagd",
+      });
+      const requestId = Number(result[0].insertId);
+
+      await writeAudit(db, {
+        actorUserId: ctx.user.id,
+        action: "serviceRequest.create",
+        entityType: "serviceRequest",
+        entityId: requestId,
+        newValue: {
+          propertyId: input.propertyId,
+          maintenanceIssueId: input.maintenanceIssueId,
+          contactPreference: input.contactPreference,
+          hasNote: Boolean(input.note),
+          status: "aangevraagd",
+        },
+        ipAddress: clientIp(ctx.req),
+      });
+
+      await notifyOwner({
+        title: `Hulpverzoek bij onderhoudspunt: ${issue.title}`,
+        content: `Er is een handmatig hulpverzoek ingediend voor onderhoudspunt #${input.maintenanceIssueId}. Verzoek-ID: ${requestId}. Contactvoorkeur: ${input.contactPreference}.`,
+      });
+
+      return { success: true, requestId, alreadyRequested: false };
+    }),
+});
+
+// ─── Privacy / AVG router ─────────────────────────────────────────────────────
+// This records a minimal case, not customer payloads or document bytes. Erasure
+// remains explicitly blocked until storage-byte deletion is independently proven.
+const privacyRouter = t.router({
+  submit: protectedProcedure
+    .input(z.object({ kind: z.enum(PRIVACY_REQUEST_KINDS), note: z.string().max(500).optional() }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      return createPrivacyRequest(db, {
+        requesterUserId: ctx.user.id,
+        kind: input.kind,
+        note: input.note,
+        actorIp: clientIp(ctx.req),
+      });
+    }),
+  listMine: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return listMyPrivacyRequests(db, ctx.user.id);
+  }),
+  exportMine: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return exportMyPrivacyData(db, ctx.user.id);
+  }),
+  listOpen: adminProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return db.select({
+      id: privacyRequests.id,
+      requesterUserId: privacyRequests.requesterUserId,
+      kind: privacyRequests.kind,
+      status: privacyRequests.status,
+      resolutionCode: privacyRequests.resolutionCode,
+      createdAt: privacyRequests.createdAt,
+      updatedAt: privacyRequests.updatedAt,
+    }).from(privacyRequests).orderBy(desc(privacyRequests.createdAt));
+  }),
+  retentionCandidates: adminProcedure.query(async () => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    return listRetentionCandidates(db);
+  }),
+  transition: adminProcedure
+    .input(z.object({
+      requestId: z.number(),
+      nextStatus: z.enum(["identity_verified", "in_review", "rejected", "cancelled"]),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      const db = await getDb();
+      if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+      return adminTransitionPrivacyRequest(db, {
+        ...input,
+        actorUserId: ctx.user.id,
+        actorIp: clientIp(ctx.req),
+      });
+    }),
+});
+
+// ─── MATI Credits router ──────────────────────────────────────────────────────
+// The account summary uses the same property visibility policy as the portal.
+// No payment provider is involved in V1; credits are a ledger-only entitlement.
+async function getPortalCreditTier(db: any, userId: number): Promise<SubscriptionTier> {
+  const visibleIds = await visiblePropertyIdsForUser(db, userId);
+  if (visibleIds.length === 0) return "free";
+  if (billingV2Enabled()) {
+    const rows = await db.select().from(properties).where(inArray(properties.id, visibleIds));
+    const projected = await projectBillingProperties(rows, { db });
+    const tiers: SubscriptionTier[] = ["free", "digital", "basis", "plus", "premium"];
+    return projected.reduce<SubscriptionTier>((best, property) => {
+      const candidate = property.subscriptionActive ? property.subscriptionType : "free";
+      const tier = candidate === "digital" || candidate === "basis" || candidate === "plus" || candidate === "premium" ? candidate : "free";
+      return tiers.indexOf(tier) > tiers.indexOf(best) ? tier : best;
+    }, "free");
+  }
+  const [property] = await db
+    .select({ subscriptionType: properties.subscriptionType })
+    .from(properties)
+    .where(inArray(properties.id, visibleIds))
+    .limit(1);
+  const tier = property?.subscriptionType;
+  return tier === "digital" || tier === "basis" || tier === "plus" || tier === "premium" ? tier : "free";
+}
+
+const creditsRouter = t.router({
+  summary: protectedProcedure.query(async ({ ctx }) => {
+    const db = await getDb();
+    if (!db) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR" });
+    const tier = await getPortalCreditTier(db, ctx.user.id);
+    return getCreditSummary(ctx.user.id, tier);
+  }),
+  history: protectedProcedure
+    .input(z.object({ limit: z.number().int().min(1).max(100).default(50) }).optional())
+    .query(async ({ input, ctx }) => {
+      try {
+        return await listCreditHistory(ctx.user.id, input?.limit ?? 50);
+      } catch (error) {
+        throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: error instanceof Error ? error.message : "Creditgeschiedenis niet beschikbaar" });
+      }
+    }),
+});
+const adminControl = t.router({
+  overview: adminProcedure.query(() => getAdminOverview()),
+  setGlobalFeature: adminProcedure.input(adminFeatureUpdateInput).mutation(({ input, ctx }) => setGlobalFeature(input, ctx)),
+  setUserFeature: adminProcedure.input(adminUserFeatureInput).mutation(({ input, ctx }) => setUserFeature(input, ctx)),
+  accountErasureDryRun: adminProcedure.input(z.object({ email: z.string().email() })).query(({ input, ctx }) => accountErasureDryRun(input.email, ctx)),
+  executeAccountErasure: adminProcedure.input(z.object({ planId: z.string().min(1), confirmation: z.literal("ERASURE-CONFIRM") })).mutation(({ input, ctx }) => executeAccountErasure(input.planId, input.confirmation, ctx)),
+  executeStandaloneCustomerErasure: adminProcedure.input(z.object({ customerId: z.number().int().positive(), confirmation: z.literal("CUSTOMER-ERASURE-CONFIRM") })).mutation(({ input, ctx }) => executeStandaloneCustomerErasure(input.customerId, input.confirmation, ctx)),
+});
+// ─── App router ───────────────────────────────────────────────────────────────
 export const appRouter = t.router({
+  scoreReports: scoreReportRouter,
   auth: authRouter,
+  moneybirdContacts: moneybirdContactsRouter,
+  legalConfig: legalConfigRouter,
+  profileBDemo: profileBDemoRouter,
+  historicalImport: historicalImportRouter,
+  invoercentrum: invoercentrumRouter,
+  inspectionWorkflow: inspectionWorkflowRouter,
   customers: customersRouter,
+  founding100Leads: founding100LeadsRouter,
   properties: propertiesRouter,
   inspections: inspectionsRouter,
   maintenance: maintenanceRouter,
@@ -1740,6 +2897,10 @@ export const appRouter = t.router({
   invitations: invitationsRouter,
   passport: passportRouter,
   changeRequests: changeRequestsRouter,
+  serviceRequests: serviceRequestsRouter,
+  privacy: privacyRouter,
+  credits: creditsRouter,
+  adminControl,
 });
 
 export type AppRouter = typeof appRouter;

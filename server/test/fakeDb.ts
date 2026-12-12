@@ -21,6 +21,7 @@ type ColRef = { name: string };
 
 export type Pred =
   | { kind: "eq"; col: ColRef; value: any }
+  | { kind: "in"; col: ColRef; values: any[] }
   | { kind: "and"; parts: Pred[] }
   | { kind: "true" };
 
@@ -33,6 +34,7 @@ function isColRef(v: any): v is ColRef {
 function evalPred(pred: Pred | undefined, row: Row): boolean {
   if (!pred || pred.kind === "true") return true;
   if (pred.kind === "eq") return row[pred.col.name] === pred.value;
+  if (pred.kind === "in") return pred.values.includes(row[pred.col.name]);
   if (pred.kind === "and") return pred.parts.every((p) => evalPred(p, row));
   return true;
 }
@@ -70,6 +72,18 @@ export class FakeDb {
     return this.tables[table];
   }
 
+  async transaction<T>(callback: (tx: this) => Promise<T>): Promise<T> {
+    const snapshot = Object.fromEntries(
+      Object.entries(this.tables).map(([table, rows]) => [table, rows.map((row) => ({ ...row }))]),
+    );
+    try {
+      return await callback(this);
+    } catch (error) {
+      this.tables = snapshot;
+      throw error;
+    }
+  }
+
   select(projection?: Record<string, ColRef>) {
     const self = this;
     return {
@@ -82,7 +96,10 @@ export class FakeDb {
           _joins: [] as { table: string; on: Pred }[],
           where(p: Pred) { this._pred = p; return this; },
           innerJoin(t: any, on: Pred) { this._joins.push({ table: tname(t), on }); return this; },
-          orderBy(o: OrderSpec) { this._order = o; return this; },
+          orderBy(o: OrderSpec | ColRef) {
+            this._order = isColRef(o) ? { col: o, dir: "asc" } : o;
+            return this;
+          },
           limit(n: number) { this._limit = n; return Promise.resolve(this.run()); },
           then(resolve: (v: Row[]) => void, reject?: (e: any) => void) {
             try { resolve(this.run()); } catch (e) { reject?.(e); }

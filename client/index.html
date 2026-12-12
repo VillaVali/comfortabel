@@ -15,26 +15,28 @@
     <meta property="og:locale" content="nl_NL" />
 
     <!-- PWA / iOS meta tags -->
-    <meta name="theme-color" content="#1a2744" />
+    <meta name="theme-color" content="#FAF9F7" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="MijnComfortabel" />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/comfortabel-apple-touch-v2.png" />
     <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="preload" href="/brand/comfortabel-logo.png" as="image" />
 
-    <!-- Fonts -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700;800&family=Source+Sans+3:wght@300;400;500;600;700&display=swap" rel="stylesheet" />
+    <!-- Self-hosted Comfortabel webfonts; no Google Fonts visitor requests. -->
+    <link rel="preload" href="/brand/fonts/elms-sans-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="/brand/fonts/red-hat-display-latin-variable.woff2" as="font" type="font/woff2" crossorigin />
   </head>
   <body>
-    <div id="root"></div>
+    <!-- React replaces this fallback immediately; no artificial loading delay. -->
+    <div id="root">
+      <div data-brand-boot role="status" aria-live="polite" aria-busy="true" style="min-height:100vh;min-height:100svh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:24px;background:#FAF9F7;color:#1F2C36;padding:24px;box-sizing:border-box;font-family:'Red Hat Display',system-ui,sans-serif">
+        <img src="/brand/comfortabel-logo.png" alt="Comfortabel" width="1772" height="591" fetchpriority="high" style="width:260px;max-width:100%;height:auto;object-fit:contain" />
+        <span style="font-size:14px">Laden…</span>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
-    <script
-      defer
-      src="%VITE_ANALYTICS_ENDPOINT%/umami"
-      data-website-id="%VITE_ANALYTICS_WEBSITE_ID%"></script>
   </body>
 </html>

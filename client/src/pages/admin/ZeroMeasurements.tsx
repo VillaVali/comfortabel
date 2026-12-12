@@ -8,6 +8,12 @@ import {
 
 const STATUS_LABELS: Record<string, string> = {
   aangevraagd: "Aangevraagd",
+  capaciteit_in_review: "Capaciteit in review",
+  capaciteit_goedgekeurd: "Capaciteit goedgekeurd",
+  capaciteit_afgewezen: "Capaciteit afgewezen",
+  beschikbaar_bevestigd: "Beschikbaarheid bevestigd",
+  betaalverzoek_verzonden: "Betaalverzoek geregistreerd",
+  betaald: "Betaald",
   ingepland: "Ingepland",
   uitgevoerd: "Uitgevoerd",
   geannuleerd: "Geannuleerd",
@@ -15,6 +21,12 @@ const STATUS_LABELS: Record<string, string> = {
 
 const STATUS_COLORS: Record<string, string> = {
   aangevraagd: "bg-amber-100 text-amber-700",
+  capaciteit_in_review: "bg-amber-100 text-amber-700",
+  capaciteit_goedgekeurd: "bg-emerald-100 text-emerald-700",
+  capaciteit_afgewezen: "bg-slate-100 text-slate-500",
+  beschikbaar_bevestigd: "bg-blue-100 text-blue-700",
+  betaalverzoek_verzonden: "bg-violet-100 text-violet-700",
+  betaald: "bg-emerald-100 text-emerald-700",
   ingepland: "bg-blue-100 text-blue-700",
   uitgevoerd: "bg-green-100 text-green-700",
   geannuleerd: "bg-slate-100 text-slate-500",
@@ -27,7 +39,19 @@ export default function AdminZeroMeasurements() {
     onSuccess: () => { toast.success("Status bijgewerkt"); refetch(); },
     onError: (e: { message: string }) => toast.error(e.message),
   });
-
+  const reviewCapacity = trpc.passport.reviewZeroMeasurementCapacity.useMutation({
+    onSuccess: () => { toast.success("Capaciteitsbesluit opgeslagen"); refetch(); },
+    onError: (e: { message: string }) => toast.error(e.message),
+  });
+  const confirmAvailability = trpc.passport.confirmZeroMeasurementAvailability.useMutation({
+    onSuccess: () => { toast.success("Beschikbaarheid bevestigd"); refetch(); },
+    onError: (e: { message: string }) => toast.error(e.message),
+  });
+  const issuePaymentRequest = trpc.passport.issueZeroMeasurementPaymentRequest.useMutation({
+    onSuccess: (data) => { toast.success(`Betaalverzoek geregistreerd (${data.orderId})`); refetch(); },
+    onError: (e: { message: string }) => toast.error(e.message),
+  });
+  const actionPending = updateStatus.isPending || reviewCapacity.isPending || confirmAvailability.isPending || issuePaymentRequest.isPending;
   if (isLoading) {
     return (
       <AdminLayout title="0-meting aanvragen">
@@ -38,7 +62,7 @@ export default function AdminZeroMeasurements() {
     );
   }
 
-  const pending = requests.filter((r: { status: string }) => r.status === "aangevraagd");
+  const pending = requests.filter((r: { status: string }) => !["uitgevoerd", "geannuleerd", "ingepland"].includes(r.status));
   const scheduled = requests.filter((r: { status: string }) => r.status === "ingepland");
   const done = requests.filter((r: { status: string }) => r.status === "uitgevoerd" || r.status === "geannuleerd");
 
@@ -78,7 +102,10 @@ export default function AdminZeroMeasurements() {
                       key={req.id}
                       req={req}
                       onStatusChange={(status) => updateStatus.mutate({ id: req.id, status })}
-                      isPending={updateStatus.isPending}
+                      onCapacityReview={(decision) => reviewCapacity.mutate({ id: req.id, decision })}
+                      onAvailability={() => confirmAvailability.mutate({ id: req.id, available: true })}
+                      onPaymentRequest={() => issuePaymentRequest.mutate({ id: req.id })}
+                      isPending={actionPending}
                     />
                   ))}
                 </div>
@@ -97,7 +124,10 @@ export default function AdminZeroMeasurements() {
                       key={req.id}
                       req={req}
                       onStatusChange={(status) => updateStatus.mutate({ id: req.id, status })}
-                      isPending={updateStatus.isPending}
+                      onCapacityReview={(decision) => reviewCapacity.mutate({ id: req.id, decision })}
+                      onAvailability={() => confirmAvailability.mutate({ id: req.id, available: true })}
+                      onPaymentRequest={() => issuePaymentRequest.mutate({ id: req.id })}
+                      isPending={actionPending}
                     />
                   ))}
                 </div>
@@ -110,11 +140,14 @@ export default function AdminZeroMeasurements() {
   );
 }
 
-type ZeroMeasurementStatus = "aangevraagd" | "ingepland" | "uitgevoerd" | "geannuleerd";
+type ZeroMeasurementStatus = "aangevraagd" | "capaciteit_in_review" | "capaciteit_goedgekeurd" | "capaciteit_afgewezen" | "beschikbaar_bevestigd" | "betaalverzoek_verzonden" | "betaald" | "ingepland" | "uitgevoerd" | "geannuleerd";
 
 function RequestCard({
   req,
   onStatusChange,
+  onCapacityReview,
+  onAvailability,
+  onPaymentRequest,
   isPending,
 }: {
   req: {
@@ -131,6 +164,9 @@ function RequestCard({
     userEmail?: string | null;
   };
   onStatusChange: (status: ZeroMeasurementStatus) => void;
+  onCapacityReview: (decision: "approved" | "rejected") => void;
+  onAvailability: () => void;
+  onPaymentRequest: () => void;
   isPending: boolean;
 }) {
   const address = [req.street, req.houseNumber, req.city]
@@ -166,7 +202,7 @@ function RequestCard({
       <div className="flex flex-wrap gap-4 text-xs text-slate-600 mb-4">
         <div className="flex items-center gap-1.5">
           <Phone className="w-3.5 h-3.5 text-slate-400" />
-          <a href={`tel:${req.phone}`} className="hover:text-[#1E3A5F] hover:underline">{req.phone}</a>
+          <a href={`tel:${req.phone}`} className="hover:text-brand-blue hover:underline">{req.phone}</a>
         </div>
         {req.preferredDate && (
           <div className="flex items-center gap-1.5">
@@ -182,33 +218,53 @@ function RequestCard({
         )}
       </div>
 
-      {/* Action buttons */}
+      {/* Workflow: capaciteit → beschikbaarheid → betaalverzoek → providerbetaling → planning */}
       {req.status === "aangevraagd" && (
         <div className="flex gap-2">
           <button
-            onClick={() => onStatusChange("ingepland")}
+            onClick={() => onCapacityReview("approved")}
             disabled={isPending}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-blue-600 text-white rounded-lg hover:bg-blue-700 transition disabled:opacity-60"
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-emerald-600 text-white rounded-full hover:bg-emerald-700 transition disabled:opacity-60"
           >
-            <CalendarCheck className="w-3.5 h-3.5" />
-            Inplannen
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Capaciteit goedkeuren
+          </button>
+          <button
+            onClick={() => onCapacityReview("rejected")}
+            disabled={isPending}
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-slate-200 text-slate-600 rounded-full hover:bg-slate-50 transition disabled:opacity-60"
+          >
+            <XCircle className="w-3.5 h-3.5" /> Afwijzen
           </button>
           <button
             onClick={() => onStatusChange("geannuleerd")}
             disabled={isPending}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition disabled:opacity-60"
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-slate-200 text-slate-600 rounded-full hover:bg-slate-50 transition disabled:opacity-60"
           >
             <XCircle className="w-3.5 h-3.5" />
             Annuleren
           </button>
         </div>
       )}
+      {req.status === "capaciteit_goedgekeurd" && (
+        <button onClick={onAvailability} disabled={isPending} className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-blue-600 text-white rounded-full hover:bg-blue-700 transition disabled:opacity-60">
+          <CalendarCheck className="w-3.5 h-3.5" /> Beschikbaarheid bevestigen
+        </button>
+      )}
+      {req.status === "beschikbaar_bevestigd" && (
+        <button onClick={onPaymentRequest} disabled={isPending} className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-violet-600 text-white rounded-full hover:bg-violet-700 transition disabled:opacity-60">
+          Betaalverzoek registreren
+        </button>
+      )}
+      {req.status === "betaalverzoek_verzonden" && (
+        <p className="text-xs text-slate-500">Wachten op bevestigde providerbetaling; planning blijft geblokkeerd.</p>
+      )}
       {req.status === "ingepland" && (
         <div className="flex gap-2">
           <button
             onClick={() => onStatusChange("uitgevoerd")}
             disabled={isPending}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:opacity-60"
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 bg-green-600 text-white rounded-full hover:bg-green-700 transition disabled:opacity-60"
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             Markeer als uitgevoerd
@@ -216,7 +272,7 @@ function RequestCard({
           <button
             onClick={() => onStatusChange("geannuleerd")}
             disabled={isPending}
-            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-slate-200 text-slate-600 rounded-lg hover:bg-slate-50 transition disabled:opacity-60"
+            className="flex items-center gap-1.5 text-xs px-3 py-1.5 border border-slate-200 text-slate-600 rounded-full hover:bg-slate-50 transition disabled:opacity-60"
           >
             <XCircle className="w-3.5 h-3.5" />
             Annuleren

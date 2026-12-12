@@ -1,10 +1,12 @@
 import { useState, useEffect } from "react";
 import { useAuth } from "@/hooks/useAuth";
-import { trpc } from "@/lib/trpc";
+import { trpc } from "../../lib/trpc";
+import { CURRENT_LEGAL_FOOTER } from "../../../../shared/legalConfig";
 import {
   Building2, Home, MapPin, Calendar, Ruler, Users,
   Zap, ChevronRight, Loader2, CheckCircle2, ArrowRight, Phone, Star
 } from "lucide-react";
+import { canLookupAddress, isValidDutchPostalCode, isValidHouseNumber, resetAddressLookupState } from "@shared/addressValidation";
 
 // Must stay in sync with the server enum in passport.createOrClaim
 // (tussenwoning | hoekwoning | vrijstaand | appartement | bedrijfspand | overig).
@@ -16,12 +18,6 @@ const PROPERTY_TYPES = [
   { value: "bedrijfspand", label: "Bedrijfspand" },
   { value: "overig", label: "Overig" },
 ];
-
-/** Valid Dutch postal code: 4 digits (first non-zero) + 2 letters, spacing/casing ignored. */
-function isValidDutchPostalCode(raw: string): boolean {
-  const cleaned = String(raw ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  return /^[1-9]\d{3}[A-Z]{2}$/.test(cleaned);
-}
 
 const ENERGY_LABELS = ["A+++", "A++", "A+", "A", "B", "C", "D", "E", "F", "G", "Onbekend"];
 
@@ -36,6 +32,20 @@ export default function ClientOnboarding() {
   const [houseNumber, setHouseNumber] = useState("");
   const [postalCode, setPostalCode] = useState("");
   const [city, setCity] = useState("");
+  const [addressCandidates, setAddressCandidates] = useState<Array<{
+    sourceId: string | null;
+    displayName: string | null;
+    postalCode: string | null;
+    houseNumber: number | null;
+    street: string | null;
+    city: string | null;
+    municipality: string | null;
+    bagObjectId: string | null;
+    numberDesignationId: string | null;
+  }>>([]);
+  const [selectedAddressCandidate, setSelectedAddressCandidate] = useState<(typeof addressCandidates)[number] | null>(null);
+  const [addressSourceConfirmed, setAddressSourceConfirmed] = useState(false);
+  const [addressLookupLoading, setAddressLookupLoading] = useState(false);
   const [propertyType, setPropertyType] = useState("tussenwoning");
   const [buildYear, setBuildYear] = useState("");
   const [area, setArea] = useState("");
@@ -102,11 +112,49 @@ export default function ClientOnboarding() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F5F7FA]">
-        <Loader2 className="w-8 h-8 animate-spin text-[#1E3A5F]" />
+      <div className="min-h-screen flex items-center justify-center bg-brand-cream">
+        <Loader2 className="w-8 h-8 animate-spin text-brand-blue" />
       </div>
     );
   }
+
+  const lookupAddress = async () => {
+    setError("");
+    // Never carry provenance from a previous lookup into a new attempt.
+    const clearedLookup = resetAddressLookupState<typeof addressCandidates[number]>();
+    setAddressCandidates(clearedLookup.candidates);
+    setSelectedAddressCandidate(clearedLookup.selected);
+    setAddressSourceConfirmed(clearedLookup.sourceConfirmed);
+    if (!canLookupAddress(postalCode, houseNumber) || !isValidDutchPostalCode(postalCode) || !isValidHouseNumber(houseNumber)) {
+      setError("Vul eerst een geldige postcode en huisnummer in.");
+      return;
+    }
+    setAddressLookupLoading(true);
+    try {
+      const params = new URLSearchParams({ postalCode, houseNumber: houseNumber.trim() });
+      const response = await fetch(`/api/public-data/address?${params.toString()}`);
+      const payload = await response.json() as { candidates?: typeof addressCandidates; error?: string };
+      if (!response.ok) {
+        setError(payload.error || "Het adres kon niet worden gecontroleerd.");
+        return;
+      }
+      const candidates = payload.candidates || [];
+      setAddressCandidates(candidates);
+      setAddressSourceConfirmed(false);
+      if (candidates.length === 1) {
+        setSelectedAddressCandidate(candidates[0]);
+        const candidate = candidates[0];
+        setStreet(candidate.street || "");
+        setCity(candidate.city || "");
+      } else if (candidates.length === 0) {
+        setError("Geen adres gevonden. Controleer de invoer of ga verder met handmatige invoer.");
+      }
+    } catch {
+      setError("Adrescontrole tijdelijk niet beschikbaar. U kunt het adres handmatig invullen.");
+    } finally {
+      setAddressLookupLoading(false);
+    }
+  };
 
   const handleCreateProperty = async () => {
     setError("");
@@ -123,16 +171,19 @@ export default function ClientOnboarding() {
       buildYear: buildYear ? parseInt(buildYear) : undefined,
       surfaceM2: area ? parseFloat(area) : undefined,
       residents: residents ? parseInt(residents) : undefined,
+      addressSource: selectedAddressCandidate ? "bag" : undefined,
+      bagObjectId: selectedAddressCandidate?.bagObjectId || undefined,
+      bagNumberDesignationId: selectedAddressCandidate?.numberDesignationId || undefined,
     });
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-[#1E3A5F] to-[#0f2340] flex items-center justify-center px-4 py-8">
+    <div className="min-h-screen bg-gradient-to-br from-brand-blue to-brand-deep flex items-center justify-center px-4 py-8">
       <div className="w-full max-w-lg">
         {/* Logo */}
         <div className="text-center mb-8">
           <div className="inline-flex items-center justify-center w-14 h-14 bg-white/10 rounded-2xl mb-3">
-            <Building2 className="w-8 h-8 text-[#C9A84C]" />
+            <Building2 className="w-8 h-8 text-brand-heading" />
           </div>
           <h1 className="text-xl font-bold text-white">MijnComfortabel</h1>
         </div>
@@ -145,10 +196,10 @@ export default function ClientOnboarding() {
                 <div
                   className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold transition-all ${
                     step === s
-                      ? "bg-[#C9A84C] text-white"
+                      ? "bg-brand-light text-white"
                       : ["welkom", "woning", "details", "nulmeting"].indexOf(step) > i
                       ? "bg-green-500 text-white"
-                      : "bg-white/20 text-white/50"
+                      : "bg-white/20 text-white"
                   }`}
                 >
                   {["welkom", "woning", "details", "nulmeting"].indexOf(step) > i ? (
@@ -169,10 +220,10 @@ export default function ClientOnboarding() {
           {step === "welkom" && (
             <div className="p-8">
               <div className="text-center mb-6">
-                <div className="inline-flex items-center justify-center w-16 h-16 bg-[#1E3A5F]/10 rounded-2xl mb-4">
-                  <Home className="w-9 h-9 text-[#1E3A5F]" />
+                <div className="inline-flex items-center justify-center w-16 h-16 bg-brand-blue/10 rounded-2xl mb-4">
+                  <Home className="w-9 h-9 text-brand-blue" />
                 </div>
-                <h2 className="text-2xl font-bold text-gray-800 mb-2">
+                <h2 className="text-2xl font-bold text-brand-heading mb-2">
                   Welkom{user?.name ? `, ${user.name.split(" ")[0]}` : ""}!
                 </h2>
                 <p className="text-gray-500 text-sm leading-relaxed">
@@ -186,9 +237,9 @@ export default function ClientOnboarding() {
                   { icon: Zap, title: "Gratis deeplinks", desc: "Direct naar BAG, WOZ, Energielabel en meer" },
                   { icon: Calendar, title: "Onderhoudskalender", desc: "Nooit meer een onderhoudsmoment missen" },
                 ].map(({ icon: Icon, title, desc }) => (
-                  <div key={title} className="flex items-start gap-3 p-3 bg-[#F5F7FA] rounded-xl">
-                    <div className="w-8 h-8 bg-[#1E3A5F]/10 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5">
-                      <Icon className="w-4 h-4 text-[#1E3A5F]" />
+                  <div key={title} className="flex items-start gap-3 p-3 bg-brand-cream rounded-xl">
+                    <div className="w-8 h-8 bg-brand-blue/10 rounded-lg flex items-center justify-center flex-shrink-0 mt-0.5">
+                      <Icon className="w-4 h-4 text-brand-blue" />
                     </div>
                     <div>
                       <p className="text-sm font-semibold text-gray-800">{title}</p>
@@ -200,7 +251,7 @@ export default function ClientOnboarding() {
 
               <button
                 onClick={() => setStep("woning")}
-                className="w-full py-3 bg-[#1E3A5F] hover:bg-[#162d4a] text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.97]"
+                className="w-full py-3 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full flex items-center justify-center gap-2 transition active:scale-[0.97]"
               >
                 Woning toevoegen
                 <ArrowRight className="w-4 h-4" />
@@ -214,11 +265,11 @@ export default function ClientOnboarding() {
           {step === "woning" && (
             <div className="p-8">
               <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-[#1E3A5F]/10 rounded-xl flex items-center justify-center">
-                  <MapPin className="w-5 h-5 text-[#1E3A5F]" />
+                <div className="w-10 h-10 bg-brand-blue/10 rounded-xl flex items-center justify-center">
+                  <MapPin className="w-5 h-5 text-brand-blue" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-gray-800">Adres van uw woning</h2>
+                  <h2 className="text-lg font-bold text-brand-heading">Adres van uw woning</h2>
                   <p className="text-xs text-gray-500">Stap 1 van 2</p>
                 </div>
               </div>
@@ -230,10 +281,15 @@ export default function ClientOnboarding() {
                     <input
                       type="text"
                       value={street}
-                      onChange={(e) => setStreet(e.target.value)}
+                      onChange={(e) => {
+                        setStreet(e.target.value);
+                        setAddressCandidates([]);
+                        setSelectedAddressCandidate(null);
+                        setAddressSourceConfirmed(false);
+                      }}
                       placeholder="Hoofdstraat"
                       autoFocus
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                   <div className="w-24">
@@ -241,9 +297,14 @@ export default function ClientOnboarding() {
                     <input
                       type="text"
                       value={houseNumber}
-                      onChange={(e) => setHouseNumber(e.target.value)}
+                      onChange={(e) => {
+                        setHouseNumber(e.target.value);
+                        setAddressCandidates([]);
+                        setSelectedAddressCandidate(null);
+                        setAddressSourceConfirmed(false);
+                      }}
                       placeholder="12A"
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                 </div>
@@ -254,10 +315,15 @@ export default function ClientOnboarding() {
                     <input
                       type="text"
                       value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value.toUpperCase())}
+                      onChange={(e) => {
+                        setPostalCode(e.target.value.toUpperCase());
+                        setAddressCandidates([]);
+                        setSelectedAddressCandidate(null);
+                        setAddressSourceConfirmed(false);
+                      }}
                       placeholder="1234 AB"
                       maxLength={7}
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                   <div className="flex-1">
@@ -265,19 +331,69 @@ export default function ClientOnboarding() {
                     <input
                       type="text"
                       value={city}
-                      onChange={(e) => setCity(e.target.value)}
+                      onChange={(e) => {
+                        setCity(e.target.value);
+                        setAddressCandidates([]);
+                        setSelectedAddressCandidate(null);
+                        setAddressSourceConfirmed(false);
+                      }}
                       placeholder="Amsterdam"
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                 </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <p className="text-xs text-gray-500">Controleer het adres met openbare BAG-gerelateerde brondata.</p>
+                  <button
+                    type="button"
+                    onClick={lookupAddress}
+                    disabled={addressLookupLoading}
+                    className="shrink-0 px-3 py-2 border border-brand-blue/30 text-brand-blue font-medium rounded-full text-xs hover:bg-brand-blue/5 transition disabled:opacity-60"
+                  >
+                    {addressLookupLoading ? "Controleren..." : "Adres controleren"}
+                  </button>
+                </div>
+
+                {selectedAddressCandidate && (
+                  <label className="flex items-start gap-2 rounded-lg border border-green-200 bg-green-50 p-3 text-xs text-green-800">
+                    <input
+                      type="checkbox"
+                      checked={addressSourceConfirmed}
+                      onChange={(e) => setAddressSourceConfirmed(e.target.checked)}
+                      className="mt-0.5 accent-green-600"
+                    />
+                    <span>Ik bevestig dat dit het juiste openbare adres is. De gekozen BAG-bron wordt aan mijn Woningpaspoort gekoppeld.</span>
+                  </label>
+                )}
+                {addressCandidates.length > 1 && (
+                  <div className="space-y-2 rounded-lg border border-brand-blue/15 bg-brand-blue/5 p-3">
+                    <p className="text-xs font-semibold text-brand-blue">Kies het juiste openbare adres</p>
+                    {addressCandidates.map((candidate) => (
+                      <button
+                        type="button"
+                        key={candidate.sourceId || candidate.displayName}
+                        onClick={() => {
+                          setStreet(candidate.street || "");
+                          setCity(candidate.city || "");
+                          setSelectedAddressCandidate(candidate);
+                          setAddressSourceConfirmed(false);
+                          setAddressCandidates([candidate]);
+                        }}
+                        className="block w-full rounded-full bg-white px-3 py-2 text-left text-xs text-gray-700 hover:bg-brand-light/40"
+                      >
+                        {candidate.displayName || `${candidate.street || "Onbekende straat"} ${candidate.houseNumber || ""}, ${candidate.postalCode || ""} ${candidate.city || ""}`}
+                      </button>
+                    ))}
+                  </div>
+                )}
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 mb-1">Woningtype</label>
                   <select
                     value={propertyType}
                     onChange={(e) => setPropertyType(e.target.value)}
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition bg-white"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition bg-white"
                   >
                     {PROPERTY_TYPES.map((t) => (
                       <option key={t.value} value={t.value}>{t.label}</option>
@@ -293,7 +409,7 @@ export default function ClientOnboarding() {
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={() => setStep("welkom")}
-                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-xl text-sm hover:bg-gray-50 transition"
+                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-full text-sm hover:bg-gray-50 transition"
                 >
                   Terug
                 </button>
@@ -307,10 +423,14 @@ export default function ClientOnboarding() {
                       setError("Ongeldige postcode. Gebruik het formaat 1234 AB.");
                       return;
                     }
+                    if (selectedAddressCandidate && !addressSourceConfirmed) {
+                      setError("Bevestig eerst dat dit het juiste openbare adres is.");
+                      return;
+                    }
                     setError("");
                     setStep("details");
                   }}
-                  className="flex-1 py-2.5 bg-[#1E3A5F] hover:bg-[#162d4a] text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition active:scale-[0.97]"
+                  className="flex-1 py-2.5 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full text-sm flex items-center justify-center gap-2 transition active:scale-[0.97]"
                 >
                   Volgende
                   <ChevronRight className="w-4 h-4" />
@@ -323,11 +443,11 @@ export default function ClientOnboarding() {
           {step === "details" && (
             <div className="p-8">
               <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-[#1E3A5F]/10 rounded-xl flex items-center justify-center">
-                  <Ruler className="w-5 h-5 text-[#1E3A5F]" />
+                <div className="w-10 h-10 bg-brand-blue/10 rounded-xl flex items-center justify-center">
+                  <Ruler className="w-5 h-5 text-brand-blue" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-gray-800">Woningdetails</h2>
+                  <h2 className="text-lg font-bold text-brand-heading">Woningdetails</h2>
                   <p className="text-xs text-gray-500">Stap 2 van 2 — optioneel, later aan te vullen</p>
                 </div>
               </div>
@@ -346,7 +466,7 @@ export default function ClientOnboarding() {
                       placeholder="1975"
                       min={1800}
                       max={new Date().getFullYear()}
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                   <div className="flex-1">
@@ -361,7 +481,7 @@ export default function ClientOnboarding() {
                       placeholder="95"
                       min={10}
                       max={10000}
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                     />
                   </div>
                 </div>
@@ -375,7 +495,7 @@ export default function ClientOnboarding() {
                     <select
                       value={residents}
                       onChange={(e) => setResidents(e.target.value)}
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition bg-white"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition bg-white"
                     >
                       {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
                         <option key={n} value={n}>{n} {n === 1 ? "persoon" : "personen"}</option>
@@ -390,7 +510,7 @@ export default function ClientOnboarding() {
                     <select
                       value={energyLabel}
                       onChange={(e) => setEnergyLabel(e.target.value)}
-                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition bg-white"
+                      className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition bg-white"
                     >
                       {ENERGY_LABELS.map((l) => (
                         <option key={l} value={l}>{l}</option>
@@ -407,14 +527,14 @@ export default function ClientOnboarding() {
               <div className="flex gap-3 mt-6">
                 <button
                   onClick={() => setStep("woning")}
-                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-xl text-sm hover:bg-gray-50 transition"
+                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-full text-sm hover:bg-gray-50 transition"
                 >
                   Terug
                 </button>
                 <button
                   onClick={handleCreateProperty}
                   disabled={createProperty.isPending}
-                  className="flex-1 py-2.5 bg-[#C9A84C] hover:bg-[#b8943f] text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition active:scale-[0.97] disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full text-sm flex items-center justify-center gap-2 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   {createProperty.isPending ? (
                     <>
@@ -436,16 +556,16 @@ export default function ClientOnboarding() {
           {step === "nulmeting" && (
             <div className="p-8">
               <div className="flex items-center gap-3 mb-6">
-                <div className="w-10 h-10 bg-[#C9A84C]/10 rounded-xl flex items-center justify-center">
-                  <Calendar className="w-5 h-5 text-[#C9A84C]" />
+                <div className="w-10 h-10 bg-brand-light/10 rounded-xl flex items-center justify-center">
+                  <Calendar className="w-5 h-5 text-brand-heading" />
                 </div>
                 <div>
-                  <h2 className="text-lg font-bold text-gray-800">0-meting aanvragen</h2>
+                  <h2 className="text-lg font-bold text-brand-heading">0-meting aanvragen</h2>
                   <p className="text-xs text-gray-500">Stap 4 van 4 — uw woning professioneel in kaart laten brengen</p>
                 </div>
               </div>
 
-              <div className="p-3 bg-[#1E3A5F]/5 border border-[#1E3A5F]/10 rounded-lg text-xs text-[#1E3A5F] mb-5 leading-relaxed">
+              <div className="p-3 bg-brand-blue/5 border border-brand-blue/10 rounded-lg text-xs text-brand-blue mb-5 leading-relaxed">
                 <strong>Wat is de 0-meting?</strong> Een Comfortabel-adviseur bezoekt uw woning en vult samen met u het volledige WoningPaspoort™ in. Na de meting worden uw Woning Score™ en Mati’s analyses beschikbaar.
               </div>
 
@@ -460,7 +580,7 @@ export default function ClientOnboarding() {
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="06-12345678"
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                   />
                 </div>
                 <div>
@@ -473,7 +593,7 @@ export default function ClientOnboarding() {
                     value={preferredDate}
                     onChange={(e) => setPreferredDate(e.target.value)}
                     min={new Date(Date.now() + 2 * 86400000).toISOString().split("T")[0]}
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition"
                   />
                 </div>
                 <div>
@@ -484,7 +604,7 @@ export default function ClientOnboarding() {
                     placeholder="Bijv. beschikbaarheid, toegang, specifieke vragen..."
                     rows={2}
                     maxLength={500}
-                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A5F] transition resize-none"
+                    className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-brand-blue transition resize-none"
                   />
                 </div>
               </div>
@@ -499,10 +619,13 @@ export default function ClientOnboarding() {
                     // Skip 0-meting — setStep("klaar") fires in completeOnboarding.onSuccess
                     completeOnboarding.mutate();
                   }}
-                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-xl text-sm hover:bg-gray-50 transition"
+                  className="flex-1 py-2.5 border border-gray-300 text-gray-600 font-medium rounded-full text-sm hover:bg-gray-50 transition"
                 >
                   Later plannen
                 </button>
+                <div className="flex-1 rounded-xl border border-brand-blue/15 bg-brand-blue/5 px-3 py-2.5 text-center text-xs leading-relaxed text-brand-blue">
+                  De online betaling van €99 volgt pas nadat werkgebied, capaciteit en koppeling aan uw WoningPaspoort zijn gecontroleerd.
+                </div>
                 <button
                   onClick={() => {
                     setError("");
@@ -517,7 +640,7 @@ export default function ClientOnboarding() {
                     });
                   }}
                   disabled={requestZeroMeasurement.isPending}
-                  className="flex-1 py-2.5 bg-[#C9A84C] hover:bg-[#b8943f] text-white font-semibold rounded-xl text-sm flex items-center justify-center gap-2 transition active:scale-[0.97] disabled:opacity-60"
+                  className="flex-1 py-2.5 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full text-sm flex items-center justify-center gap-2 transition active:scale-[0.97] disabled:opacity-60"
                 >
                   {requestZeroMeasurement.isPending ? (
                     <><Loader2 className="w-4 h-4 animate-spin" />Aanvragen...</>
@@ -535,7 +658,7 @@ export default function ClientOnboarding() {
               <div className="inline-flex items-center justify-center w-20 h-20 bg-amber-100 rounded-full mb-5">
                 <CheckCircle2 className="w-10 h-10 text-amber-500" />
               </div>
-              <h2 className="text-2xl font-bold text-gray-800 mb-2">Aanvraag ontvangen</h2>
+              <h2 className="text-2xl font-bold text-brand-heading mb-2">Aanvraag ontvangen</h2>
               <p className="text-gray-600 text-sm mb-2">
                 Voor <strong>{street} {houseNumber}, {city}</strong> bestaat al een Woningpaspoort™.
               </p>
@@ -549,7 +672,7 @@ export default function ClientOnboarding() {
               </div>
               <button
                 onClick={() => { window.location.href = "/mijn"; }}
-                className="w-full py-3 bg-[#1E3A5F] hover:bg-[#162d4a] text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.97]"
+                className="w-full py-3 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full flex items-center justify-center gap-2 transition active:scale-[0.97]"
               >
                 Naar mijn portaal
                 <ArrowRight className="w-4 h-4" />
@@ -563,13 +686,13 @@ export default function ClientOnboarding() {
               <div className="inline-flex items-center justify-center w-20 h-20 bg-green-100 rounded-full mb-5">
                 <CheckCircle2 className="w-10 h-10 text-green-500" />
               </div>
-              <h2 className="text-2xl font-bold text-gray-800 mb-2">Onboarding voltooid!</h2>
+              <h2 className="text-2xl font-bold text-brand-heading mb-2">Onboarding voltooid!</h2>
               <p className="text-gray-500 text-sm mb-2">
                 <strong>{street} {houseNumber}, {city}</strong> is toegevoegd aan uw portaal.
               </p>
 
               {isFoundingMember && (
-                <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#C9A84C]/10 border border-[#C9A84C]/30 rounded-full text-xs font-semibold text-[#C9A84C] mb-4">
+                <div className="inline-flex items-center gap-2 px-3 py-1.5 bg-brand-light/10 border border-brand-light/30 rounded-full text-xs font-semibold text-brand-heading mb-4">
                   <Star className="w-3.5 h-3.5" />
                   Founding Member — u behoort tot de eerste 100!
                 </div>
@@ -589,7 +712,7 @@ export default function ClientOnboarding() {
                 {createdPropertyId && (
                   <button
                     onClick={() => { window.location.href = `/mijn/woning/${createdPropertyId}`; }}
-                    className="w-full py-3 bg-[#1E3A5F] hover:bg-[#162d4a] text-white font-semibold rounded-xl flex items-center justify-center gap-2 transition active:scale-[0.97]"
+                    className="w-full py-3 bg-brand-blue hover:bg-brand-hover text-white font-semibold rounded-full flex items-center justify-center gap-2 transition active:scale-[0.97]"
                   >
                     Paspoort bekijken
                     <ArrowRight className="w-4 h-4" />
@@ -597,7 +720,7 @@ export default function ClientOnboarding() {
                 )}
                 <button
                   onClick={() => { window.location.href = "/mijn"; }}
-                  className="w-full py-2.5 border border-gray-300 text-gray-600 font-medium rounded-xl text-sm hover:bg-gray-50 transition"
+                  className="w-full py-2.5 border border-gray-300 text-gray-600 font-medium rounded-full text-sm hover:bg-gray-50 transition"
                 >
                   Naar mijn woningen
                 </button>
@@ -606,8 +729,8 @@ export default function ClientOnboarding() {
           )}
         </div>
 
-        <p className="text-center text-xs text-white/30 mt-6">
-          © {new Date().getFullYear()} Comfortabel® — Alle rechten voorbehouden
+        <p className="text-center text-xs text-white mt-6">
+          {CURRENT_LEGAL_FOOTER}
         </p>
       </div>
     </div>
